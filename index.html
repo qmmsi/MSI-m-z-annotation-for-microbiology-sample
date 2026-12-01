@@ -182,6 +182,7 @@ const SOURCES=[
  {key:'hmdb',label:'HMDB · detected',org:'Human Metabolome DB · detected & quantified',def:false,url:'data/hmdb_detected.json',mk:r=>['HMDB'+String(r[0]).padStart(7,'0'),null]},
  {key:'hmdbx',label:'HMDB · expected/predicted',org:'Human Metabolome DB · mostly in-silico lipids (large)',def:false,url:'data/hmdb_expected.json',mk:r=>['HMDB'+String(r[0]).padStart(7,'0'),null]},
  {key:'coral',label:'Coral (LOTUS)',org:'Coral natural products · Anthozoa · LOTUS/Wikidata',def:false,url:'data/coral.json',mk:r=>['Q'+r[0],r[4]||null]},
+ {key:'cmnpd',label:'CMNPD',org:'Marine natural products · CMNPD (all marine sources, CC BY-NC-SA)',def:false,url:'data/cmnpd.json',mk:r=>['CMNPD'+r[0],null]},
 ];
 // normalize a source's compounds only when first needed (keeps startup light)
 function srcCount(s){if(s.url&&!s.data)return s.err?'<span title="'+s.err+'" style="color:var(--warn)">n/a</span>':(s.loading?'loading…':'on demand');return (s.data||s.raw||[]).length;}
@@ -191,7 +192,7 @@ function loadSource(s){
  if(s._p)return s._p;
  s.loading=true;s.err=null;buildDbList();
  s._p=fetch(s.url).then(r=>{if(!r.ok)throw new Error('HTTP '+r.status+' — '+s.url+' not built yet?');return r.json();})
-  .then(j=>{s.meta=j.meta||{};s.data=j.rows.map(r=>{const [id,note]=s.mk(r);return {name:r[1],formula:r[2],mass:r[3],kegg:null,id,note,source:s.key};});
+  .then(j=>{s.meta=j.meta||{};s.data=j.rows.map(r=>{const [id,note]=s.mk(r);return {name:r[1]||id,formula:r[2],mass:r[3],kegg:null,id,note,source:s.key};});
    s.loading=false;buildDbList();return s;})
   .catch(e=>{s.loading=false;s._p=null;s.err=(location.protocol==='file:'?'Open the page over http(s) (e.g. GitHub Pages or python -m http.server); browsers block loading data files from file://. ':'')+e.message;
    buildDbList();const c=document.querySelector(`[data-db="${s.key}"]`);if(c)c.checked=false;throw e;});
@@ -340,10 +341,11 @@ function renderStats(tol,nad,ndb){const nPeaks=PEAKS.length;
   st(nAnnot,'annotations')+st((100*annotated/nPeaks).toFixed(0)+'%','coverage')+st(tol+' ppm','tolerance')+st(ndb,'db compounds')+st(nad,'adducts');}
 function st(v,l){return `<div class="stat"><b>${v}</b><span>${l}</span></div>`;}
 
-const SRCLABEL={curated:'Curated',ecmdb:'ECMDB',pamet:'PaMet',lmsd:'LMSD',subti:'SubtiWiki',mimedb:'MiMeDB',cyano:'CyanoMetDB',tsm:'TSM',hmdb:'HMDB',hmdbx:'HMDB-pred',coral:'Coral'};
+const SRCLABEL={curated:'Curated',ecmdb:'ECMDB',pamet:'PaMet',lmsd:'LMSD',subti:'SubtiWiki',mimedb:'MiMeDB',cyano:'CyanoMetDB',tsm:'TSM',hmdb:'HMDB',hmdbx:'HMDB-pred',coral:'Coral',cmnpd:'CMNPD'};
 function srcTag(r){return SRCLABEL[r.source]||(CUSTOM.find(c=>c.key===r.source)||{}).label||r.source;}
 function refCell(r){
  if((r.source==='hmdb'||r.source==='hmdbx')&&r.id)return `<a href="https://hmdb.ca/metabolites/${r.id}" target="_blank">${r.id}</a>`;
+ if(r.source==='cmnpd'&&r.id)return `<a href="https://www.cmnpd.org/compound-report-card/${r.id}" target="_blank">${r.id}</a>`;
  if(r.source==='coral'&&r.id)return `<a href="https://www.wikidata.org/wiki/${r.id}" target="_blank">${r.id}</a>`;
  if(r.source==='lmsd'&&r.id)return `<a href="https://www.lipidmaps.org/databases/lmsd/${r.id}" target="_blank">${r.id}</a>`;
  if(r.source==='mimedb'&&r.id)return `<a href="https://mimedb.org/metabolites/${r.id}" target="_blank">${r.id}</a>`;
