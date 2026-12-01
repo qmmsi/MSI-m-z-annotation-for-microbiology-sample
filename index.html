@@ -114,6 +114,14 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
    <div class="adgrid" id="posAdducts"></div>
    <div class="small muted" style="margin:10px 0 6px">Negative</div>
    <div class="adgrid" id="negAdducts"></div>
+   <div class="divider"></div>
+   <label>Add your own adduct</label>
+   <input type="text" id="adExpr" onkeydown="if(event.key==='Enter')addAdduct()" placeholder="e.g. [M+Na-H2O]+  [2M+K]+  [M+3H]3+  [M-H+Fe]2-">
+   <div class="row" style="margin-top:6px">
+    <button class="sec" onclick="addAdduct()">+ Add adduct</button>
+    <button class="sec" onclick="clearAdducts()" title="Remove all custom adducts">Clear custom</button>
+   </div>
+   <div class="hint" id="adMsg">Write it as [nM ± groups]charge. Groups can be formulas (Na, H2O, NH4, CH3COO) or neutral masses (+21.98194). The electron mass is subtracted/added automatically from the charge. Custom adducts are saved in this browser.</div>
   </div>
 
   <div class="card">
@@ -128,6 +136,7 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
 
  <div class="main">
   <div class="notice">Reports <b>tentative</b> annotations by accurate mass only. Isomers share a formula and cannot be separated by m/z — confirm with MS/MS, isotope pattern, or standards.</div>
+  <div class="hint" style="margin:-6px 0 12px">Reference data: HMDB (Wishart et al., NAR 2022; non-commercial use), LOTUS/Wikidata (Rutz et al., eLife 2022; CC0), CMNPD (Lyu et al., NAR 2021; CC BY-NC-SA 4.0). See <a href="https://github.com/qmmsi/MSI-m-z-annotation-for-microbiology-sample/tree/main/data" target="_blank">data/README</a>.</div>
   <div id="stats"></div>
   <div id="controls" style="display:none;margin:6px 0 12px">
    <button class="sec" onclick="exportCSV()">Export results (CSV)</button>
@@ -157,7 +166,7 @@ const ADDUCTS=[
  {id:'M-2H',label:'[M−2H]²⁻',mode:'neg',n:1,z:2,shift:-2*PROTON,def:false},
  {id:'2M-H',label:'[2M−H]⁻',mode:'neg',n:2,z:1,shift:-PROTON,def:false},
 ];
-const MONO={C:12,H:1.0078250319,N:14.0030740052,O:15.9949146221,P:30.97376151,S:31.97207069,Cl:34.96885271,Na:22.98976928,K:38.96370649,Fe:55.93493633,Mg:23.9850417,Se:79.9165218,Br:78.9183376,F:18.9984032};
+const MONO={C:12,H:1.0078250319,N:14.0030740052,O:15.9949146221,P:30.97376151,S:31.97207069,Cl:34.96885271,Na:22.98976928,K:38.96370649,Fe:55.93493633,Mg:23.9850417,Se:79.9165218,Br:78.9183376,F:18.9984032,I:126.904473,Si:27.9769265,B:11.0093054,Ca:39.96259098,Zn:63.9291422,Cu:62.9295975,Co:58.933195,Mn:54.9380451,As:74.9215965};
 function formulaMass(f){let i=0;function parse(){let c={};while(i<f.length){let ch=f[i];
  if(ch==='('){i++;let s=parse();let m=/^\d+/.exec(f.slice(i));let mu=m?+m[0]:1;if(m)i+=m[0].length;for(let k in s)c[k]=(c[k]||0)+s[k]*mu;}
  else if(ch===')'){i++;return c;}
@@ -178,9 +187,25 @@ const SOURCES=[
  {key:'mimedb',label:'MiMeDB',org:'Microbial metabolites · MiMeDB',def:false,raw:RAW_MIME},
  {key:'cyano',label:'CyanoMetDB',org:'Cyanobacteria metabolites · CyanoMetDB',def:false,raw:RAW_CYANO},
  {key:'tsm',label:'TSM markers',org:'Taxon-specific → bacteria ID · all negative mode [M−H]⁻',def:false,raw:RAW_TSM},
+ // large reference sets live in data/*.json and are fetched only when ticked (build with tools/build_*.py)
+ {key:'hmdb',label:'HMDB · detected',org:'Human Metabolome DB · detected & quantified',def:false,url:'data/hmdb_detected.json',mk:r=>['HMDB'+String(r[0]).padStart(7,'0'),null]},
+ {key:'hmdbx',label:'HMDB · expected/predicted',org:'Human Metabolome DB · mostly in-silico lipids (large)',def:false,url:'data/hmdb_expected.json',mk:r=>['HMDB'+String(r[0]).padStart(7,'0'),null]},
+ {key:'coral',label:'Coral (LOTUS)',org:'Coral natural products · Anthozoa · LOTUS/Wikidata',def:false,url:'data/coral.json',mk:r=>['Q'+r[0],r[4]||null]},
+ {key:'cmnpd',label:'CMNPD',org:'Marine natural products · CMNPD (all marine sources, CC BY-NC-SA)',def:false,url:'data/cmnpd.json',mk:r=>['CMNPD'+r[0],null]},
 ];
 // normalize a source's compounds only when first needed (keeps startup light)
-function srcCount(s){return (s.data||s.raw||[]).length;}
+function srcCount(s){if(s.url&&!s.data)return s.err?'<span title="'+s.err+'" style="color:var(--warn)">n/a</span>':(s.loading?'loading…':'on demand');return (s.data||s.raw||[]).length;}
+// fetch a data/*.json source: {meta:{...}, rows:[[id, name, formula, mass, extra], ...]}
+function loadSource(s){
+ if(s.data||!s.url)return Promise.resolve(s);
+ if(s._p)return s._p;
+ s.loading=true;s.err=null;buildDbList();
+ s._p=fetch(s.url).then(r=>{if(!r.ok)throw new Error('HTTP '+r.status+' — '+s.url+' not built yet?');return r.json();})
+  .then(j=>{s.meta=j.meta||{};s.data=j.rows.map(r=>{const [id,note]=s.mk(r);return {name:r[1]||id,formula:r[2],mass:r[3],kegg:null,id,note,source:s.key};});
+   s.loading=false;buildDbList();return s;})
+  .catch(e=>{s.loading=false;s._p=null;s.err=(location.protocol==='file:'?'Open the page over http(s) (e.g. GitHub Pages or python -m http.server); browsers block loading data files from file://. ':'')+e.message;
+   buildDbList();const c=document.querySelector(`[data-db="${s.key}"]`);if(c)c.checked=false;throw e;});
+ return s._p;}
 function srcData(s){if(s.data)return s.data;if(!s._n)s._n=(s.raw||[]).map(c=>norm(c,s.key));return s._n;}
 let CUSTOM=[]; // uploaded CSV sources
 let MINE=loadMine(); // manually-added metabolites (persisted)
@@ -197,11 +222,13 @@ function buildDbList(){
    <div><div class="nm">${s.label}</div><div class="og">${s.org}</div></div>
    <div style="margin-left:auto;font-family:ui-monospace,Menlo,monospace;color:var(--mut);font-size:12px">${srcCount(s)}</div>`;
   el.appendChild(d);
+  if(s.url){const cb=d.querySelector('input');cb.addEventListener('change',()=>{if(cb.checked)loadSource(s).catch(()=>{});});
+   d.title=s.err||(s.meta?((s.meta.source||'')+(s.meta.built?' · built '+s.meta.built:'')):'Loaded from '+s.url+' when ticked');}
  });
 }
 function activeDB(){
  const on=new Set([...document.querySelectorAll('[data-db]')].filter(c=>c.checked).map(c=>c.dataset.db));
- let db=[];[...SOURCES,...extras()].forEach(s=>{if(on.has(s.key))db=db.concat(srcData(s));});
+ let db=[];[...SOURCES,...extras()].forEach(s=>{if(on.has(s.key)&&(!s.url||s.data))db=db.concat(srcData(s));});
  return db;
 }
 
@@ -253,13 +280,50 @@ function renderMineList(){
  el.innerHTML=MINE.map((c,i)=>`<div class="mine-item"><span><b>${c.name}</b> <span class="muted">${c.formula}</span> · <span class="muted">${c.mass.toFixed(4)}</span></span><span class="del" title="remove" onclick="delMine(${i})">×</span></div>`).join('');
 }
 
+// ----- custom adducts: parsed from "[nM±group±group]z±" and kept in this browser -----
+const ELECTRON=0.000548579909;
+let CUSTOM_AD=loadCustomAdducts();
+function loadCustomAdducts(){try{return JSON.parse(localStorage.getItem('msi_custom_adducts'))||[];}catch(e){return [];}}
+function saveCustomAdducts(){try{localStorage.setItem('msi_custom_adducts',JSON.stringify(CUSTOM_AD));}catch(e){}}
+function parseAdduct(expr){
+ const e=expr.replace(/\s+/g,'').replace(/[−–]/g,'-').replace(/⁺/g,'+').replace(/⁻/g,'-');
+ const m=/^\[?(\d*)M([^\]]*?)\]?(\d*)([+-])$/.exec(e);
+ if(!m)throw new Error('Use the form [M+Na]+ or [2M-H]- (end with the charge sign).');
+ const n=m[1]?+m[1]:1,z=m[3]?+m[3]:1,sign=m[4]==='+'?1:-1,rest=m[2];
+ if(n<1||z<1)throw new Error('Multimer and charge must be at least 1.');
+ let shift=0,used='';const re=/([+-])(\d+\.\d+(?=[+-]|$)|\d+(?=[+-]|$)(?![A-Z])|\d*[A-Z][A-Za-z0-9()]*)/g;let t;
+ while((t=re.exec(rest))){used+=t[0];const s=t[1]==='+'?1:-1;let g=t[2],mass;
+  if(/^\d+(\.\d+)?$/.test(g)){mass=+g;}
+  else{const mm=/^(\d*)(.*)$/.exec(g);const k=mm[1]?+mm[1]:1;const fm=formulaMass(mm[2]);
+   if(fm===null||!/^[A-Z]/.test(mm[2]))throw new Error('Unknown group "'+g+'" - check element symbols.');mass=k*fm;}
+  shift+=s*mass;}
+ if(used!==rest)throw new Error('Could not read "'+rest.slice(used.length)+'".');
+ shift-=sign*z*ELECTRON; // removing/adding electrons
+ const label='['+(n>1?n:'')+'M'+rest+']'+(z>1?z:'')+(sign>0?'⁺':'⁻');
+ return {id:'c:'+label,label,mode:sign>0?'pos':'neg',n,z,shift,def:true,custom:true};}
+function allAdducts(){return ADDUCTS.concat(CUSTOM_AD);}
+function addAdduct(){
+ const inp=document.getElementById('adExpr'),msg=document.getElementById('adMsg');
+ let a;try{a=parseAdduct(inp.value);}catch(err){msg.style.color='var(--bad)';msg.textContent=err.message;return;}
+ const dup=allAdducts().find(x=>x.mode===a.mode&&x.n===a.n&&x.z===a.z&&Math.abs(x.shift-a.shift)<1e-4);
+ if(dup){msg.style.color='var(--warn)';msg.textContent='Same as '+dup.label+', which is already in the list.';return;}
+ CUSTOM_AD.push(a);saveCustomAdducts();buildAdducts();inp.value='';
+ const ex=(a.n*180.06339+a.shift)/a.z;
+ msg.style.color='var(--good)';msg.textContent='Added '+a.label+': m/z = ('+a.n+'·M '+(a.shift>=0?'+ ':'− ')+Math.abs(a.shift).toFixed(5)+') / '+a.z+'   (glucose → '+ex.toFixed(4)+')';}
+function delAdduct(id){CUSTOM_AD=CUSTOM_AD.filter(a=>a.id!==id);saveCustomAdducts();buildAdducts();}
+function clearAdducts(){if(CUSTOM_AD.length&&confirm('Remove all '+CUSTOM_AD.length+' custom adducts?')){CUSTOM_AD=[];saveCustomAdducts();buildAdducts();}}
 function buildAdducts(){
  const pos=document.getElementById('posAdducts'),neg=document.getElementById('negAdducts');
- ADDUCTS.forEach(a=>{const el=document.createElement('label');el.className='chk';
-  el.innerHTML=`<input type="checkbox" data-ad="${a.id}" ${a.def?'checked':''}><span>${a.label}</span>`;
+ const prev={};document.querySelectorAll('[data-ad]').forEach(c=>prev[c.dataset.ad]=c.checked);
+ pos.innerHTML='';neg.innerHTML='';
+ allAdducts().forEach(a=>{const el=document.createElement('label');el.className='chk';
+  const on=(a.id in prev)?prev[a.id]:a.def;
+  el.title=`m/z = (${a.n}·M ${a.shift>=0?'+':'−'} ${Math.abs(a.shift).toFixed(5)}) / ${a.z}`;
+  el.innerHTML=`<input type="checkbox" data-ad="${a.id}" ${on?'checked':''}><span>${a.label}</span>`+
+   (a.custom?`<span class="del" title="remove" style="margin-left:auto;cursor:pointer;color:var(--bad);font-weight:700" onclick="event.preventDefault();delAdduct('${a.id.replace(/'/g,"\\'")}')">×</span>`:'');
   (a.mode==='pos'?pos:neg).appendChild(el);});
 }
-function selectedAdducts(){const on=[...document.querySelectorAll('[data-ad]')].filter(c=>c.checked).map(c=>c.dataset.ad);return ADDUCTS.filter(a=>on.includes(a.id));}
+function selectedAdducts(){const on=[...document.querySelectorAll('[data-ad]')].filter(c=>c.checked).map(c=>c.dataset.ad);return allAdducts().filter(a=>on.includes(a.id));}
 
 function parsePeaks(text){const out=[];text.split(/[\r\n]+/).forEach(line=>{line=line.trim();if(!line)return;
  const nums=line.split(/[,;\t ]+/).map(x=>parseFloat(x)).filter(x=>!isNaN(x));
@@ -284,9 +348,14 @@ function parseDBcsv(text){const rows=text.split(/[\r\n]+/).filter(x=>x.trim());l
  return {rows:out,bad};}
 
 function lowerBound(arr,val){let lo=0,hi=arr.length;while(lo<hi){const mid=(lo+hi)>>1;if(arr[mid]<val)lo=mid+1;else hi=mid;}return lo;}
-function runMatch(){
+async function runMatch(){
  PEAKS=parsePeaks(document.getElementById('mzInput').value);
  const tol=parseFloat(document.getElementById('ppm').value)||5;
+ const want=[...document.querySelectorAll('[data-db]')].filter(c=>c.checked).map(c=>c.dataset.db);
+ const lazy=SOURCES.filter(s=>s.url&&!s.data&&want.includes(s.key));
+ if(lazy.length){document.getElementById('stats').innerHTML='<div class="hint">Loading '+lazy.map(s=>s.label).join(', ')+'…</div>';
+  const res=await Promise.allSettled(lazy.map(loadSource));const bad=lazy.filter((s,i)=>res[i].status==='rejected');
+  if(bad.length){alert('Could not load: '+bad.map(s=>s.label+' ('+s.err+')').join('\n'));document.getElementById('stats').innerHTML='';return;}}
  const ads=selectedAdducts(),db=activeDB();
  if(!PEAKS.length){alert('No m/z values loaded.');return;}
  if(!db.length){alert('Select at least one database.');return;}
@@ -303,7 +372,7 @@ function runMatch(){
    let lo=lowerBound(masses,Math.min(Mlo,Mhi)), hi=lowerBound(masses,Math.max(Mlo,Mhi));
    for(let k=lo;k<hi;k++){const c=db[k];const theo=(a.n*c.mass+a.shift)/a.z;const err=(pk.mz-theo)/theo*1e6;
     if(err>tol||err<-tol)continue;
-    matched=true;RESULTS.push({peakIdx:pi,mz:pk.mz,name:c.name,formula:c.formula,kegg:c.kegg,id:c.id,
+    matched=true;RESULTS.push({peakIdx:pi,mz:pk.mz,name:c.name,formula:c.formula,kegg:c.kegg,id:c.id,note:c.note,
      adduct:a.label,theo:theo,ppm:err,neutral:c.mass,source:c.source});}
   }
   if(!matched)RESULTS.push({peakIdx:pi,mz:pk.mz,unmatched:true});
@@ -318,9 +387,12 @@ function renderStats(tol,nad,ndb){const nPeaks=PEAKS.length;
   st(nAnnot,'annotations')+st((100*annotated/nPeaks).toFixed(0)+'%','coverage')+st(tol+' ppm','tolerance')+st(ndb,'db compounds')+st(nad,'adducts');}
 function st(v,l){return `<div class="stat"><b>${v}</b><span>${l}</span></div>`;}
 
-const SRCLABEL={curated:'Curated',ecmdb:'ECMDB',pamet:'PaMet',lmsd:'LMSD',subti:'SubtiWiki',mimedb:'MiMeDB',cyano:'CyanoMetDB',tsm:'TSM'};
+const SRCLABEL={curated:'Curated',ecmdb:'ECMDB',pamet:'PaMet',lmsd:'LMSD',subti:'SubtiWiki',mimedb:'MiMeDB',cyano:'CyanoMetDB',tsm:'TSM',hmdb:'HMDB',hmdbx:'HMDB-pred',coral:'Coral',cmnpd:'CMNPD'};
 function srcTag(r){return SRCLABEL[r.source]||(CUSTOM.find(c=>c.key===r.source)||{}).label||r.source;}
 function refCell(r){
+ if((r.source==='hmdb'||r.source==='hmdbx')&&r.id)return `<a href="https://hmdb.ca/metabolites/${r.id}" target="_blank">${r.id}</a>`;
+ if(r.source==='cmnpd'&&r.id)return `<a href="https://www.cmnpd.org/compound-report-card/${r.id}" target="_blank">${r.id}</a>`;
+ if(r.source==='coral'&&r.id)return `<a href="https://www.wikidata.org/wiki/${r.id}" target="_blank">${r.id}</a>`;
  if(r.source==='lmsd'&&r.id)return `<a href="https://www.lipidmaps.org/databases/lmsd/${r.id}" target="_blank">${r.id}</a>`;
  if(r.source==='mimedb'&&r.id)return `<a href="https://mimedb.org/metabolites/${r.id}" target="_blank">${r.id}</a>`;
  if(r.kegg)return `<a href="https://www.kegg.jp/entry/${r.kegg}" target="_blank">${r.kegg}</a>`;
@@ -343,16 +415,16 @@ function renderResults(){
  document.querySelector('#resultTable thead').innerHTML='<tr>'+cols.map(c=>`<th class="${c[2]}" onclick="setSort('${c[0]}')">${c[1]}</th>`).join('')+'</tr>';
  const body=rows.map(r=>{if(r.unmatched)return `<tr><td class="num">${r.mz.toFixed(4)}</td><td class="muted" colspan="7">no match</td></tr>`;
   const ae=Math.abs(r.ppm),ec=ae<2?'err-lo':ae<5?'err-mid':'err-hi';
-  return `<tr><td class="num">${r.mz.toFixed(4)}</td><td>${r.name}</td><td class="muted">${r.formula}</td>
+  return `<tr><td class="num">${r.mz.toFixed(4)}</td><td>${r.name}${r.note?` <span class="small muted">· ${r.note}</span>`:''}</td><td class="muted">${r.formula}</td>
    <td>${r.adduct}</td><td class="num">${r.theo.toFixed(4)}</td>
    <td class="num ppm ${ec}">${r.ppm>=0?'+':''}${r.ppm.toFixed(2)}</td>
    <td><span class="badge">${srcTag(r)}</span></td><td>${refCell(r)}</td></tr>`;}).join('');
  document.querySelector('#resultTable tbody').innerHTML=body;
 }
 function setSort(k){if(sortKey===k)sortDir*=-1;else{sortKey=k;sortDir=1;}renderResults();}
-function exportCSV(){const hdr=['mz_observed','annotation','formula','adduct','mz_calc','delta_ppm','neutral_mass','database','ref_id'];
+function exportCSV(){const hdr=['mz_observed','annotation','formula','adduct','mz_calc','delta_ppm','neutral_mass','database','ref_id','source_organisms'];
  const lines=[hdr.join(',')];RESULTS.filter(r=>!r.unmatched).forEach(r=>{
-  lines.push([r.mz.toFixed(5),'"'+(r.name||'').replace(/"/g,"'")+'"',r.formula,'"'+r.adduct+'"',r.theo.toFixed(5),r.ppm.toFixed(3),r.neutral.toFixed(5),srcTag(r),r.id||''].join(','));});
+  lines.push([r.mz.toFixed(5),'"'+(r.name||'').replace(/"/g,"'")+'"',r.formula,'"'+r.adduct+'"',r.theo.toFixed(5),r.ppm.toFixed(3),r.neutral.toFixed(5),srcTag(r),r.id||'','"'+(r.note||'')+'"'].join(','));});
  const blob=new Blob([lines.join('\n')],{type:'text/csv'});const a=document.createElement('a');
  a.href=URL.createObjectURL(blob);a.download='msi_annotations.csv';a.click();}
 function loadExample(){
