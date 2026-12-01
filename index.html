@@ -114,6 +114,14 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
    <div class="adgrid" id="posAdducts"></div>
    <div class="small muted" style="margin:10px 0 6px">Negative</div>
    <div class="adgrid" id="negAdducts"></div>
+   <div class="divider"></div>
+   <label>Add your own adduct</label>
+   <input type="text" id="adExpr" onkeydown="if(event.key==='Enter')addAdduct()" placeholder="e.g. [M+Na-H2O]+  [2M+K]+  [M+3H]3+  [M-H+Fe]2-">
+   <div class="row" style="margin-top:6px">
+    <button class="sec" onclick="addAdduct()">+ Add adduct</button>
+    <button class="sec" onclick="clearAdducts()" title="Remove all custom adducts">Clear custom</button>
+   </div>
+   <div class="hint" id="adMsg">Write it as [nM ± groups]charge. Groups can be formulas (Na, H2O, NH4, CH3COO) or neutral masses (+21.98194). The electron mass is subtracted/added automatically from the charge. Custom adducts are saved in this browser.</div>
   </div>
 
   <div class="card">
@@ -272,13 +280,50 @@ function renderMineList(){
  el.innerHTML=MINE.map((c,i)=>`<div class="mine-item"><span><b>${c.name}</b> <span class="muted">${c.formula}</span> · <span class="muted">${c.mass.toFixed(4)}</span></span><span class="del" title="remove" onclick="delMine(${i})">×</span></div>`).join('');
 }
 
+// ----- custom adducts: parsed from "[nM±group±group]z±" and kept in this browser -----
+const ELECTRON=0.000548579909;
+let CUSTOM_AD=loadCustomAdducts();
+function loadCustomAdducts(){try{return JSON.parse(localStorage.getItem('msi_custom_adducts'))||[];}catch(e){return [];}}
+function saveCustomAdducts(){try{localStorage.setItem('msi_custom_adducts',JSON.stringify(CUSTOM_AD));}catch(e){}}
+function parseAdduct(expr){
+ const e=expr.replace(/\s+/g,'').replace(/[−–]/g,'-').replace(/⁺/g,'+').replace(/⁻/g,'-');
+ const m=/^\[?(\d*)M([^\]]*?)\]?(\d*)([+-])$/.exec(e);
+ if(!m)throw new Error('Use the form [M+Na]+ or [2M-H]- (end with the charge sign).');
+ const n=m[1]?+m[1]:1,z=m[3]?+m[3]:1,sign=m[4]==='+'?1:-1,rest=m[2];
+ if(n<1||z<1)throw new Error('Multimer and charge must be at least 1.');
+ let shift=0,used='';const re=/([+-])(\d+\.\d+(?=[+-]|$)|\d+(?=[+-]|$)(?![A-Z])|\d*[A-Z][A-Za-z0-9()]*)/g;let t;
+ while((t=re.exec(rest))){used+=t[0];const s=t[1]==='+'?1:-1;let g=t[2],mass;
+  if(/^\d+(\.\d+)?$/.test(g)){mass=+g;}
+  else{const mm=/^(\d*)(.*)$/.exec(g);const k=mm[1]?+mm[1]:1;const fm=formulaMass(mm[2]);
+   if(fm===null||!/^[A-Z]/.test(mm[2]))throw new Error('Unknown group "'+g+'" - check element symbols.');mass=k*fm;}
+  shift+=s*mass;}
+ if(used!==rest)throw new Error('Could not read "'+rest.slice(used.length)+'".');
+ shift-=sign*z*ELECTRON; // removing/adding electrons
+ const label='['+(n>1?n:'')+'M'+rest+']'+(z>1?z:'')+(sign>0?'⁺':'⁻');
+ return {id:'c:'+label,label,mode:sign>0?'pos':'neg',n,z,shift,def:true,custom:true};}
+function allAdducts(){return ADDUCTS.concat(CUSTOM_AD);}
+function addAdduct(){
+ const inp=document.getElementById('adExpr'),msg=document.getElementById('adMsg');
+ let a;try{a=parseAdduct(inp.value);}catch(err){msg.style.color='var(--bad)';msg.textContent=err.message;return;}
+ const dup=allAdducts().find(x=>x.mode===a.mode&&x.n===a.n&&x.z===a.z&&Math.abs(x.shift-a.shift)<1e-4);
+ if(dup){msg.style.color='var(--warn)';msg.textContent='Same as '+dup.label+', which is already in the list.';return;}
+ CUSTOM_AD.push(a);saveCustomAdducts();buildAdducts();inp.value='';
+ const ex=(a.n*180.06339+a.shift)/a.z;
+ msg.style.color='var(--good)';msg.textContent='Added '+a.label+': m/z = ('+a.n+'·M '+(a.shift>=0?'+ ':'− ')+Math.abs(a.shift).toFixed(5)+') / '+a.z+'   (glucose → '+ex.toFixed(4)+')';}
+function delAdduct(id){CUSTOM_AD=CUSTOM_AD.filter(a=>a.id!==id);saveCustomAdducts();buildAdducts();}
+function clearAdducts(){if(CUSTOM_AD.length&&confirm('Remove all '+CUSTOM_AD.length+' custom adducts?')){CUSTOM_AD=[];saveCustomAdducts();buildAdducts();}}
 function buildAdducts(){
  const pos=document.getElementById('posAdducts'),neg=document.getElementById('negAdducts');
- ADDUCTS.forEach(a=>{const el=document.createElement('label');el.className='chk';
-  el.innerHTML=`<input type="checkbox" data-ad="${a.id}" ${a.def?'checked':''}><span>${a.label}</span>`;
+ const prev={};document.querySelectorAll('[data-ad]').forEach(c=>prev[c.dataset.ad]=c.checked);
+ pos.innerHTML='';neg.innerHTML='';
+ allAdducts().forEach(a=>{const el=document.createElement('label');el.className='chk';
+  const on=(a.id in prev)?prev[a.id]:a.def;
+  el.title=`m/z = (${a.n}·M ${a.shift>=0?'+':'−'} ${Math.abs(a.shift).toFixed(5)}) / ${a.z}`;
+  el.innerHTML=`<input type="checkbox" data-ad="${a.id}" ${on?'checked':''}><span>${a.label}</span>`+
+   (a.custom?`<span class="del" title="remove" style="margin-left:auto;cursor:pointer;color:var(--bad);font-weight:700" onclick="event.preventDefault();delAdduct('${a.id.replace(/'/g,"\\'")}')">×</span>`:'');
   (a.mode==='pos'?pos:neg).appendChild(el);});
 }
-function selectedAdducts(){const on=[...document.querySelectorAll('[data-ad]')].filter(c=>c.checked).map(c=>c.dataset.ad);return ADDUCTS.filter(a=>on.includes(a.id));}
+function selectedAdducts(){const on=[...document.querySelectorAll('[data-ad]')].filter(c=>c.checked).map(c=>c.dataset.ad);return allAdducts().filter(a=>on.includes(a.id));}
 
 function parsePeaks(text){const out=[];text.split(/[\r\n]+/).forEach(line=>{line=line.trim();if(!line)return;
  const nums=line.split(/[,;\t ]+/).map(x=>parseFloat(x)).filter(x=>!isNaN(x));
