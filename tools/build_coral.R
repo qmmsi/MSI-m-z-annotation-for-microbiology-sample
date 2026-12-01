@@ -36,13 +36,13 @@ mono_mass <- function(f) {
   if (!all(el %in% names(MONO))) return(NA_real_)
   sum(MONO[el] * n)
 }
-f <- chartr("₀₁₂₃₄₅₆₇₈₉", "0123456789", d$f)
+f <- chartr("\u2080\u2081\u2082\u2083\u2084\u2085\u2086\u2087\u2088\u2089", "0123456789", d$f)
 f <- gsub("\\s", "", f)
 m <- vapply(f, mono_mass, numeric(1), USE.NAMES = FALSE)
 qid <- sub(".*/", "", d$c)
 nm <- ifelse(is.na(d$l) | !nzchar(d$l), qid, d$l)
 long <- nchar(nm) > MAX_NAME
-nm[long] <- paste0(substr(nm[long], 1, MAX_NAME - 1), "…")
+nm[long] <- paste0(substr(nm[long], 1, MAX_NAME - 1), "\u2026")
 gen <- vapply(strsplit(d$taxa, "|", fixed = TRUE), function(t) {
   g <- unique(sub(" .*", "", t))
   paste0(paste(head(g, 3), collapse = ", "), if (length(g) > 3) paste0(" +", length(g) - 3) else "")
