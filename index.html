@@ -106,7 +106,17 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
    <input type="file" id="mineImport" accept=".csv,.txt" style="display:none" onchange="importMine(this)">
    <div id="mMsg" class="hint"></div>
    <div id="mineList"></div>
-  </div>
+   <div class="divider"></div>
+   <label>Sync across devices (private GitHub Gist)</label>
+   <div id="syncOff">
+    <input type="password" id="syncToken" placeholder="GitHub token with gist scope" autocomplete="off">
+    <div class="row" style="margin-top:6px"><button class="sec" onclick="syncConnect()">Connect</button></div>
+    <div class="hint">Create a token once at <a href="https://github.com/settings/tokens/new?scopes=gist&amp;description=MSI%20Annotator%20sync" target="_blank">github.com/settings/tokens</a> (tick only <b>gist</b>), paste it here on each device. Your metabolites and custom adducts are then saved to a private gist and loaded automatically.</div>
+   </div>
+   <div id="syncOn" style="display:none">
+    <div class="row"><button class="sec" onclick="syncPull(true)">↻ Sync now</button><button class="sec" onclick="syncDisconnect()">Disconnect</button></div>
+   </div>
+   <div class="hint" id="syncMsg"></div>
 
   <div class="card">
    <h3>3 · Adducts</h3>
@@ -234,7 +244,7 @@ function activeDB(){
 
 // ----- manual metabolite entry -----
 function loadMine(){try{return JSON.parse(localStorage.getItem('msi_my_metabolites'))||[];}catch(e){return [];}}
-function saveMine(){try{localStorage.setItem('msi_my_metabolites',JSON.stringify(MINE));}catch(e){}}
+function saveMine(){try{localStorage.setItem('msi_my_metabolites',JSON.stringify(MINE));}catch(e){}syncChanged();}
 function addMine(){
  const name=document.getElementById('mName').value.trim();
  const formula=document.getElementById('mForm').value.trim().replace(/\s+/g,'');
@@ -284,7 +294,7 @@ function renderMineList(){
 const ELECTRON=0.000548579909;
 let CUSTOM_AD=loadCustomAdducts();
 function loadCustomAdducts(){try{return JSON.parse(localStorage.getItem('msi_custom_adducts'))||[];}catch(e){return [];}}
-function saveCustomAdducts(){try{localStorage.setItem('msi_custom_adducts',JSON.stringify(CUSTOM_AD));}catch(e){}}
+function saveCustomAdducts(){try{localStorage.setItem('msi_custom_adducts',JSON.stringify(CUSTOM_AD));}catch(e){}syncChanged();}
 function parseAdduct(expr){
  const e=expr.replace(/\s+/g,'').replace(/[−–]/g,'-').replace(/⁺/g,'+').replace(/⁻/g,'-');
  const m=/^\[?(\d*)M([^\]]*?)\]?(\d*)([+-])$/.exec(e);
@@ -432,7 +442,51 @@ function loadExample(){
  document.getElementById('mzInput').value=ex.join('\n');PEAKS=parsePeaks(ex.join('\n'));
  document.getElementById('peakCount').textContent=PEAKS.length+' peaks loaded';}
 
-buildDbList();buildAdducts();renderMineList();
+// ----- cross-device sync through a private GitHub gist -----
+// The token and gist id stay in this browser only; data = {updated, metabolites, adducts}.
+const SYNC_FILE='msi_annotator_sync.json',SYNC_DESC='MSI Annotator — my metabolites & adducts (sync)';
+const LS=k=>{try{return localStorage.getItem(k);}catch(e){return null;}};
+const LSset=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v);}catch(e){}};
+let syncTimer=null,syncBusy=false;
+function syncMsg(t,c){const m=document.getElementById('syncMsg');m.style.color=c||'var(--mut)';m.textContent=t;}
+function syncUI(){const on=!!LS('msi_sync_token');document.getElementById('syncOff').style.display=on?'none':'block';document.getElementById('syncOn').style.display=on?'block':'none';}
+function gh(path,opt={}){return fetch('https://api.github.com'+path,{...opt,headers:{'Authorization':'Bearer '+LS('msi_sync_token'),'Accept':'application/vnd.github+json',...(opt.body?{'Content-Type':'application/json'}:{})}})
+ .then(async r=>{if(!r.ok){const t=await r.text();throw new Error(r.status===401?'token rejected (expired or wrong)':r.status===404?'gist not found or token lacks gist scope':'GitHub '+r.status+': '+t.slice(0,120));}return r.json();});}
+function localPayload(){return {app:'msi-annotator',updated:LS('msi_sync_updated')||new Date(0).toISOString(),metabolites:MINE,adducts:CUSTOM_AD};}
+function applyRemote(d){MINE=Array.isArray(d.metabolites)?d.metabolites:[];CUSTOM_AD=Array.isArray(d.adducts)?d.adducts:[];
+ try{localStorage.setItem('msi_my_metabolites',JSON.stringify(MINE));localStorage.setItem('msi_custom_adducts',JSON.stringify(CUSTOM_AD));}catch(e){}
+ LSset('msi_sync_updated',d.updated||new Date().toISOString());buildDbList();buildAdducts();renderMineList();}
+function syncChanged(){if(syncBusy)return;LSset('msi_sync_updated',new Date().toISOString());if(!LS('msi_sync_token'))return;
+ clearTimeout(syncTimer);syncMsg('Saving…');syncTimer=setTimeout(syncPush,1200);}
+async function syncPush(){const id=LS('msi_sync_gist');if(!id)return;
+ try{await gh('/gists/'+id,{method:'PATCH',body:JSON.stringify({files:{[SYNC_FILE]:{content:JSON.stringify(localPayload(),null,1)}}})});
+  syncMsg('Saved to your gist · '+new Date().toLocaleTimeString(),'var(--good)');}
+ catch(e){syncMsg('Not synced: '+e.message+' (kept in this browser)','var(--bad)');}}
+async function readGist(id){const g=await gh('/gists/'+id);const f=g.files&&g.files[SYNC_FILE];if(!f)throw new Error('sync file missing in gist');
+ const txt=f.truncated?await fetch(f.raw_url).then(r=>r.text()):f.content;return JSON.parse(txt);}
+// on page load / "Sync now": newer side wins
+async function syncPull(manual){if(!LS('msi_sync_token')||!LS('msi_sync_gist'))return;syncMsg('Syncing…');
+ try{const d=await readGist(LS('msi_sync_gist'));const lu=LS('msi_sync_updated')||'';
+  if((d.updated||'')>=lu){syncBusy=true;applyRemote(d);syncBusy=false;syncMsg('Synced · '+MINE.length+' metabolites, '+CUSTOM_AD.length+' custom adducts','var(--good)');}
+  else await syncPush();}
+ catch(e){syncBusy=false;syncMsg('Not synced: '+e.message,'var(--bad)');}}
+// first connect on a device: find or create the gist, and merge both lists so nothing is lost
+async function syncConnect(){const tok=document.getElementById('syncToken').value.trim();if(!tok){syncMsg('Paste a token first.','var(--warn)');return;}
+ LSset('msi_sync_token',tok);syncMsg('Connecting…');
+ try{let id=null;for(let page=1;page<=10&&!id;page++){const list=await gh('/gists?per_page=100&page='+page);if(!list.length)break;
+   const hit=list.find(g=>g.files&&g.files[SYNC_FILE]);if(hit)id=hit.id;}
+  if(id){const d=await readGist(id);const key=c=>c.name+'|'+c.formula;const have=new Set(MINE.map(key));
+   const mergedM=(d.metabolites||[]).concat(MINE.filter(c=>!(d.metabolites||[]).some(x=>key(x)===key(c))));
+   const mergedA=(d.adducts||[]).concat(CUSTOM_AD.filter(a=>!(d.adducts||[]).some(x=>x.id===a.id)));
+   LSset('msi_sync_gist',id);syncBusy=true;applyRemote({metabolites:mergedM,adducts:mergedA,updated:new Date().toISOString()});syncBusy=false;await syncPush();}
+  else{const g=await gh('/gists',{method:'POST',body:JSON.stringify({description:SYNC_DESC,public:false,files:{[SYNC_FILE]:{content:JSON.stringify(localPayload(),null,1)}}})});
+   LSset('msi_sync_gist',g.id);}
+  document.getElementById('syncToken').value='';syncUI();
+  syncMsg('Connected · '+MINE.length+' metabolites, '+CUSTOM_AD.length+' custom adducts synced','var(--good)');}
+ catch(e){LSset('msi_sync_token',null);LSset('msi_sync_gist',null);syncUI();syncMsg('Could not connect: '+e.message,'var(--bad)');}}
+function syncDisconnect(){LSset('msi_sync_token',null);LSset('msi_sync_gist',null);syncUI();syncMsg('Disconnected. Your list stays in this browser; the gist is kept on GitHub.');}
+
+buildDbList();buildAdducts();renderMineList();syncUI();syncPull();
 </script>
 </body>
 </html>
