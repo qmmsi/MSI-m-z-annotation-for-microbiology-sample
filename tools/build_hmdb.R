@@ -25,9 +25,14 @@ met_indent <- NA_integer_
 keep_rid <- integer(0); keep_tag <- character(0); keep_val <- character(0)
 n_met <- 0L; n_lines <- 0
 t0 <- Sys.time()
+cat("reading", src, "...\n"); flush.console()
 repeat {
   x <- readLines(con, n = 500000L, warn = FALSE)
-  if (!length(x)) break
+  if (!length(x)) {
+    if (n_lines == 0) stop("could not read any lines from ", src,
+                           " - check that tar works (system('tar --version')) or unzip the file and pass the .xml")
+    break
+  }
   n_lines <- n_lines + length(x)
   starts <- grepl("^\\s*<metabolite>\\s*$", x)
   if (is.na(met_indent) && any(starts))
@@ -44,7 +49,7 @@ repeat {
     keep_tag <- c(keep_tag, sub(field_re, "\\2", xs, perl = TRUE))
     keep_val <- c(keep_val, sub(field_re, "\\3", xs, perl = TRUE))
   }
-  cat(sprintf("\r%.0fM lines, %d metabolites ...", n_lines / 1e6, n_met))
+  cat(sprintf("\r%.1fM lines, %d metabolites ...", n_lines / 1e6, n_met)); flush.console()
 }
 close(con)
 cat("\n")
