@@ -153,7 +153,6 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
      <option value="orbitrap">Orbitrap (R ∝ 1/√m)</option><option value="fticr">FT-ICR (R ∝ 1/m)</option><option value="tof">TOF / MRT (R flat)</option><option value="unit">Unit mass (merge all)</option></select>
     <input type="number" id="resR" value="70000" min="1000" step="5000" style="flex:1" onchange="resEdited()" title="R = m/Δm (FWHM)">
     <span class="small muted">@</span><input type="number" id="resMz" value="200" min="50" step="50" style="flex:0.7" onchange="resEdited()" title="reference m/z for R"></div>
-   <div class="hint" id="resHint"></div>
    <div class="hint">For every annotation the theoretical isotope pattern of the ion (formula + adduct, incl. ¹³C, ¹⁵N, ¹⁸O, ³⁴S, ³⁷Cl, ⁸¹Br, ⁴¹K …) is compared with the peaks in your list, using the same ppm tolerance. Ratios need intensities in the 2nd column. Peaks that look like the ¹³C isotope of a stronger peak are flagged.</div>
    <label style="margin-top:10px">Theoretical isotope calculator</label>
    <div style="display:flex;gap:6px"><input type="text" id="icFormula" placeholder="formula, e.g. C20H32O2" style="flex:2" onkeydown="if(event.key==='Enter')isoCalc()">
@@ -444,14 +443,10 @@ function compactLab(l){if(!l)return '';const c={};l.split(' ').forEach(t=>c[t]=(
 // mass resolving power: settings in the 4b card (FWHM, R = m/Δm)
 function resSettings(){const v=id=>(document.getElementById(id)||{}).value;
  return {t:v('resType')||'orbitrap',R:parseFloat(v('resR'))||70000,mz:parseFloat(v('resMz'))||200};}
-function resHint(){const s=resSettings(),el=document.getElementById('resHint');if(!el)return;
- if(s.t==='unit'){el.textContent='All isotopologues at one nominal mass are merged.';return;}
- const at=m=>Math.round(resolvingPower(m,s)).toLocaleString();
- el.textContent='R ≈ '+at(200)+' at m/z 200 · '+at(500)+' at 500 · '+at(1000)+' at 1000. Isotopologues closer than one FWHM are merged; separable ones (e.g. ³⁴S vs ¹³C₂ at M+2) are matched as separate peaks. Saved in this browser.';}
-function saveRes(){try{localStorage.setItem('msi_res',JSON.stringify(resSettings()));}catch(e){}resHint();}
+function saveRes(){try{localStorage.setItem('msi_res',JSON.stringify(resSettings()));}catch(e){}}
 function resEdited(){saveRes();}
 function loadRes(){try{const v=JSON.parse(localStorage.getItem('msi_res'));if(v&&v.t){document.getElementById('resType').value=v.t;document.getElementById('resR').value=v.R;
- document.getElementById('resMz').value=v.mz||200;}}catch(e){}resHint();}
+ document.getElementById('resMz').value=v.mz||200;}}catch(e){}}
 function resolvingPower(mz,set){set=set||resSettings();if(set.t==='unit')return 0;
  const m0=set.mz||200;return set.t==='orbitrap'?set.R*Math.sqrt(m0/mz):set.t==='fticr'?set.R*m0/mz:set.R;}
 // pattern as the instrument would see it: fine-structure peaks closer than one FWHM are merged
