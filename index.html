@@ -148,6 +148,12 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
    <label>Allowed intensity-ratio deviation (%)</label>
    <input type="number" id="isoTol" value="30" min="5" step="5">
    <div class="hint">For every annotation the theoretical isotope pattern of the ion (formula + adduct, incl. ¹³C, ¹⁵N, ¹⁸O, ³⁴S, ³⁷Cl, ⁸¹Br, ⁴¹K …) is compared with the peaks in your list, using the same ppm tolerance. Ratios need intensities in the 2nd column. Peaks that look like the ¹³C isotope of a stronger peak are flagged.</div>
+   <label style="margin-top:10px">Theoretical isotope calculator</label>
+   <div style="display:flex;gap:6px"><input type="text" id="icFormula" placeholder="formula, e.g. C20H32O2" style="flex:2" onkeydown="if(event.key==='Enter')isoCalc()">
+    <select id="icAdduct" style="flex:1" onfocus="fillIcAdducts()"></select></div>
+   <textarea id="icObs" rows="4" style="margin-top:6px" placeholder="optional: observed peaks from your spectrum, one per line&#10;m/z, intensity&#10;305.2475, 100000&#10;306.2509, 21500"></textarea>
+   <button class="sec" style="margin-top:6px;width:100%" onclick="isoCalc()">Calculate / compare</button>
+   <div class="hint">Or click <b>compare</b> under any annotation's theoretical isotopes; the matching peaks from your peak list are filled in.</div>
   </div>
 
   <button style="width:100%" onclick="runMatch()">Run annotation →</button>
@@ -156,6 +162,7 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
  <div class="main">
   <div class="notice">Reports <b>tentative</b> annotations by accurate mass only. Isomers share a formula and cannot be separated by m/z — confirm with MS/MS, isotope pattern, or standards.</div>
   <div class="hint" style="margin:-6px 0 12px">Reference data: HMDB (Wishart et al., NAR 2022; non-commercial use), LOTUS/Wikidata (Rutz et al., eLife 2022; CC0), CMNPD (Lyu et al., NAR 2021; CC BY-NC-SA 4.0). See <a href="https://github.com/qmmsi/MSI-m-z-annotation-for-microbiology-sample/tree/main/data" target="_blank">data/README</a>.</div>
+  <div id="icOut"></div>
   <div id="stats"></div>
   <div id="controls" style="display:none;margin:6px 0 12px">
    <button class="sec" onclick="exportCSV()">Export results (CSV)</button>
@@ -402,10 +409,71 @@ function isoPattern(comp){const key=Object.keys(comp).sort().map(k=>k+comp[k]).j
  const p0=(dist.get(0)||[0])[0],out={};
  for(const [k,[p,pm]] of dist)if(k!==0&&p0>0)out[k]={rel:p/p0,dm:pm/p};
  ISO_CACHE.set(key,out);return out;}
+// elemental composition of the whole ion: formula × n + adduct atoms
+function ionComp(formula,a){const comp=formulaComp(formula);for(const el in comp)comp[el]*=a.n;const ac=adductComp(a);for(const el in ac)comp[el]=(comp[el]||0)+ac[el];return comp;}
+// theoretical distribution: [{k, mz, pm (% of M), pb (% of most abundant)}], peaks >= 0.1 % of the base peak
+function theoDist(comp,mz0,z){const pat=isoPattern(comp);const L=[{k:0,mz:mz0,rel:1}];
+ for(const k in pat)L.push({k:+k,mz:mz0+pat[k].dm/z,rel:pat[k].rel});
+ const top=Math.max(...L.map(e=>e.rel));
+ return L.map(e=>({k:e.k,mz:e.mz,pm:100*e.rel,pb:100*e.rel/top})).filter(e=>e.pb>=0.1).sort((a,b)=>a.k-b.k);}
+function isoLab(k){return k===0?'M':k>0?'M+'+k:'M−'+(-k);}
+function pct(v){return v>=10?v.toFixed(1):v>=1?v.toFixed(2):v.toFixed(2);}
+function theoCell(r){if(!r.theoIso)return '';const L=r.theoIso.filter(e=>e.pb>=0.5).slice(0,5);
+ const tip=r.theoIso.map(e=>`${isoLab(e.k)}  ${e.mz.toFixed(4)}  ${pct(e.pb)}%`).join('\n');
+ return `<span class="small" title="m/z and abundance relative to the most abundant peak\n${tip}">`+L.map(e=>`${isoLab(e.k)} <span class="muted">${e.mz.toFixed(4)}</span> <b>${pct(e.pb)}%</b>`).join('<br>')+'</span>'+
+  `<br><a href="#" class="small" onclick="compareRow(${RESULTS.indexOf(r)});return false">compare ›</a>`;}
+// fill the calculator from one annotation, taking observed peaks near each theoretical m/z from the peak list
+function compareRow(i){const r=RESULTS[i];if(!r)return;const tol=parseFloat(document.getElementById('ppm').value)||5;
+ document.getElementById('icFormula').value=r.formula;fillIcAdducts();document.getElementById('icAdduct').value=r.adId;
+ const obs=[];for(const e of r.theoIso){const w=e.mz*tol/1e6;let best=null;
+  for(const pk of PEAKS)if(Math.abs(pk.mz-e.mz)<=w&&(!best||Math.abs(pk.mz-e.mz)<Math.abs(best.mz-e.mz)))best=pk;
+  if(best&&!obs.includes(best))obs.push(best);}
+ document.getElementById('icObs').value=obs.map(p=>p.mz+(p.intensity!=null?', '+p.intensity:'')).join('\n');
+ isoCalc(r.name);document.getElementById('icOut').scrollIntoView({behavior:'smooth',block:'start'});}
+function fillIcAdducts(){const sel=document.getElementById('icAdduct'),cur=sel.value;
+ sel.innerHTML='<option value="">neutral M</option>'+allAdducts().map(a=>`<option value="${a.id}">${a.label}</option>`).join('');
+ sel.value=[...sel.options].some(o=>o.value===cur)?cur:'M+H';}
+function isoCalc(title){title=typeof title==='string'?title:'';const f=document.getElementById('icFormula').value.trim().replace(/\s+/g,''),out=document.getElementById('icOut');
+ if(!document.getElementById('icAdduct').options.length)fillIcAdducts();
+ const id=document.getElementById('icAdduct').value,M=formulaMass(f);
+ if(!f||M==null||!Object.keys(formulaComp(f)).length){out.innerHTML='<div class="hint err-hi">Unknown or unsupported formula.</div>';return;}
+ const a=id?allAdducts().find(x=>x.id===id):{id:'',n:1,z:1,shift:0,label:'M'};
+ const mz0=id?(a.n*M+a.shift)/a.z:M,comp=id?ionComp(f,a):formulaComp(f),L=theoDist(comp,mz0,a.z);
+ const ion=Object.keys(comp).filter(k=>comp[k]).sort((x,y)=>x==='C'?-1:y==='C'?1:x==='H'?-1:y==='H'?1:x<y?-1:1).map(k=>k+(comp[k]===1?'':comp[k])).join('');
+ const tol=parseFloat(document.getElementById('ppm').value)||5,rTol=parseFloat(document.getElementById('isoTol').value)||30;
+ const obsAll=parsePeaks(document.getElementById('icObs').value);
+ // match each theoretical peak to the closest observed peak within the ppm tolerance
+ L.forEach(e=>{e.o=null;for(const p of obsAll){const d=(p.mz-e.mz)/e.mz*1e6;if(Math.abs(d)<=tol&&(!e.o||Math.abs(d)<Math.abs(e.ppm))){e.o=p;e.ppm=d;}}});
+ const mono=L.find(e=>e.k===0),haveObs=obsAll.length>0,base=mono&&mono.o&&mono.o.intensity;
+ let rows='',score='',vis=L.filter(e=>e.pb>=0.5||e.o);
+ if(haveObs&&base){
+  let dev=0,sumT=0,okN=0,tested=0;
+  vis.forEach(e=>{e.obsPct=e.o&&e.o.intensity!=null?100*e.o.intensity/base:0;if(e.k!==0){dev+=Math.abs(e.obsPct-e.pm);sumT+=e.pm;}
+   if(e.k!==0&&e.pm>=2){tested++;e.ok=e.o&&Math.abs(e.obsPct-e.pm)<=e.pm*rTol/100;if(e.ok)okN++;}});
+  const sim=sumT?Math.max(0,100*(1-dev/sumT)):0,cls=sim>=80&&okN===tested?'err-lo':sim>=60?'err-mid':'err-hi';
+  score=`<div style="margin:6px 0"><b class="${cls}">Isotope match score ${sim.toFixed(0)} / 100</b> · ${okN}/${tested} isotope peaks (≥ 2 %) within ±${rTol} % of theory · m/z tolerance ${tol} ppm<div class="hint">score = 100 × (1 − Σ|obs − theor| / Σ theor) over M+1, M+2 …, with intensities relative to M</div></div>`;}
+ else if(haveObs)score='<div class="hint err-mid">No observed peak (with intensity) at the monoisotopic m/z, so ratios cannot be compared.</div>';
+ rows=vis.map(e=>{const o=e.o,hasI=o&&o.intensity!=null&&base;
+  const dev=hasI?(e.obsPct-e.pm):null,mark=!haveObs?'':!o?(e.pm>=2?'<span class="err-hi">✗ missing</span>':'<span class="muted">–</span>'):
+   e.k===0?'':e.pm<2?'<span class="muted">found</span>':e.ok?'<span class="err-lo">✓</span>':hasI?'<span class="err-mid">≠</span>':'<span class="muted">found</span>';
+  return `<tr><td>${isoLab(e.k)}</td><td class="num">${e.mz.toFixed(5)}</td><td class="num">${pct(e.pm)}</td>`+
+   (haveObs?`<td class="num">${o?o.mz.toFixed(5):'–'}</td><td class="num">${o?(e.ppm>=0?'+':'')+e.ppm.toFixed(2):'–'}</td><td class="num">${hasI?pct(e.obsPct):'–'}</td><td class="num">${dev!=null?(dev>=0?'+':'')+dev.toFixed(1):'–'}</td><td>${mark}</td>`:`<td class="num">${pct(e.pb)}</td>`)+'</tr>';}).join('');
+ const hdr=haveObs?'<th>Peak</th><th class="num">theor. m/z</th><th class="num">theor. % of M</th><th class="num">obs. m/z</th><th class="num">Δ ppm</th><th class="num">obs. % of M</th><th class="num">Δ (points)</th><th></th>'
+  :'<th>Peak</th><th class="num">m/z</th><th class="num">% of M</th><th class="num">% of max</th>';
+ // overlay plot: theoretical (bars) vs observed (dots), both relative to M = 100
+ const P=vis,W=360,H=140,mx=Math.max(100,...P.map(e=>Math.max(e.pm,e.obsPct||0))),bw=W/P.length;
+ const svg=`<svg viewBox="0 0 ${W} ${H+18}" style="width:100%;max-width:420px;display:block;margin-top:6px">`+P.map((e,j)=>{const x=j*bw+bw/2,h=H*e.pm/mx;
+   return `<rect x="${x-bw*0.3}" y="${H-h}" width="${bw*0.6}" height="${h}" fill="var(--acc)" opacity="0.55"><title>${isoLab(e.k)} theor. ${pct(e.pm)} %</title></rect>`+
+    (e.o&&e.obsPct!=null&&haveObs&&base?`<line x1="${x-bw*0.35}" x2="${x+bw*0.35}" y1="${H-H*e.obsPct/mx}" y2="${H-H*e.obsPct/mx}" stroke="var(--warn)" stroke-width="3"><title>${isoLab(e.k)} obs. ${pct(e.obsPct)} %</title></line>`:'')+
+    `<text x="${x}" y="${H+13}" font-size="10" text-anchor="middle" fill="var(--mut)">${isoLab(e.k)}</text>`;}).join('')+
+   `<line x1="0" x2="${W}" y1="${H}" y2="${H}" stroke="var(--line)"/></svg>`+
+   (haveObs&&base?'<div class="hint">bars = theoretical, orange lines = observed (relative to M = 100 %)</div>':'');
+ out.innerHTML=`<div class="card" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Isotope pattern${title?' · '+title:''}</h3><a href="#" class="small" onclick="document.getElementById('icOut').innerHTML='';return false">close ✕</a></div>
+  <div class="hint">${a.label} · ion ${ion} · m/z of M ${mz0.toFixed(5)}</div>${score}
+  <div style="overflow-x:auto"><table class="small" style="width:100%;margin-top:4px"><tr>${hdr}</tr>${rows}</table></div>${svg}</div>`;}
 // look for M+1 / M+2 of one annotation in the peak list
 function isoCheck(r,a,c,tol,ratioTol,sorted){
- const comp=formulaComp(c.formula);for(const el in comp)comp[el]*=a.n;const ac=adductComp(a);for(const el in ac)comp[el]=(comp[el]||0)+ac[el];
- const pat=isoPattern(comp),res=[];
+ const pat=isoPattern(ionComp(c.formula,a)),res=[];
  for(const k of [1,2]){const t=pat[k];if(!t||t.rel<0.005)continue;
   const target=r.mz+t.dm/a.z,w=target*tol/1e6;
   let lo=lowerBound(sorted.mz,target-w),best=null;
@@ -453,7 +521,8 @@ async function runMatch(){
    for(let k=lo;k<hi;k++){const c=db[k];const theo=(a.n*c.mass+a.shift)/a.z;const err=(pk.mz-theo)/theo*1e6;
     if(err>tol||err<-tol)continue;
     const row={peakIdx:pi,mz:pk.mz,intensity:pk.intensity,isoOf:pk.isoOf,name:c.name,formula:c.formula,kegg:c.kegg,id:c.id,note:c.note,
-     adduct:a.label,theo:theo,ppm:err,neutral:c.mass,source:c.source,isoScore:0};
+     adduct:a.label,adId:a.id,theo:theo,ppm:err,neutral:c.mass,source:c.source,isoScore:0};
+    row.theoIso=theoDist(ionComp(c.formula,a),theo,a.z);
     if(isoOn)Object.assign(row,isoCheck(row,a,c,tol,ratioTol,sorted));
     matched=true;RESULTS.push(row);}
   }
@@ -492,17 +561,18 @@ function renderResults(){
  if(hideUn)rows=rows.filter(r=>!r.unmatched);
  rows.sort((a,b)=>{if(a.unmatched&&!b.unmatched)return 1;if(!a.unmatched&&b.unmatched)return -1;
   let va=a[sortKey],vb=b[sortKey];if(sortKey==='ppm'){va=Math.abs(a.ppm);vb=Math.abs(b.ppm);}
+  if(sortKey==='theoIso'){const m1=r=>((r.theoIso||[]).find(e=>e.k===1)||{pm:0}).pm;va=m1(a);vb=m1(b);}
   if(typeof va==='string')return va.localeCompare(vb)*sortDir;return (va-vb)*sortDir;});
  document.getElementById('empty').style.display=rows.length?'none':'block';
  const cols=[['mz','m/z (obs)','num'],['name','Annotation',''],['formula','Formula',''],['adduct','Adduct',''],
-  ['theo','m/z (calc)','num'],['ppm','Δ ppm','num'],['isoScore','Isotopes',''],['source','DB',''],['id','Ref','']];
+  ['theo','m/z (calc)','num'],['ppm','Δ ppm','num'],['theoIso','Theor. isotopes',''],['isoScore','Isotope match',''],['source','DB',''],['id','Ref','']];
  document.querySelector('#resultTable thead').innerHTML='<tr>'+cols.map(c=>`<th class="${c[2]}" onclick="setSort('${c[0]}')">${c[1]}</th>`).join('')+'</tr>';
  const isoTag=r=>r.isoOf?` <span class="badge" title="Looks like the M+${r.isoOf.n} isotope peak (${r.isoOf.via}, z=${r.isoOf.z}) of ${r.isoOf.mz.toFixed(4)}">M+${r.isoOf.n} of ${r.isoOf.mz.toFixed(4)}</span>`:'';
- const body=rows.map(r=>{if(r.unmatched)return `<tr><td class="num">${r.mz.toFixed(4)}</td><td class="muted" colspan="8">no match${isoTag(r)}</td></tr>`;
+ const body=rows.map(r=>{if(r.unmatched)return `<tr><td class="num">${r.mz.toFixed(4)}</td><td class="muted" colspan="9">no match${isoTag(r)}</td></tr>`;
   const ae=Math.abs(r.ppm),ec=ae<2?'err-lo':ae<5?'err-mid':'err-hi';
   return `<tr><td class="num">${r.mz.toFixed(4)}${isoTag(r)}</td><td>${r.name}${r.note?` <span class="small muted">· ${r.note}</span>`:''}</td><td class="muted">${r.formula}</td>
    <td>${r.adduct}</td><td class="num">${r.theo.toFixed(4)}</td>
-   <td class="num ppm ${ec}">${r.ppm>=0?'+':''}${r.ppm.toFixed(2)}</td><td>${isoCell(r)}</td>
+   <td class="num ppm ${ec}">${r.ppm>=0?'+':''}${r.ppm.toFixed(2)}</td><td>${theoCell(r)}</td><td>${isoCell(r)}</td>
    <td><span class="badge">${srcTag(r)}</span></td><td>${refCell(r)}</td></tr>`;}).join('');
  document.querySelector('#resultTable tbody').innerHTML=body;
 }
@@ -512,9 +582,9 @@ function isoCell(r){if(!r.iso)return '<span class="muted">—</span>';if(!r.iso.
  return r.iso.map(e=>{const cls=!e.found?(e.theo>=0.02?'err-hi':'muted'):e.ok===false?'err-mid':'err-lo';
   const mark=!e.found?'✗':e.ok===false?'≠':'✓';return `<span class="${cls} small" title="${isoText(e)}">${mark} ${isoText(e)}</span>`;}).join('<br>');}
 function setSort(k){if(sortKey===k)sortDir*=-1;else{sortKey=k;sortDir=1;}renderResults();}
-function exportCSV(){const hdr=['mz_observed','annotation','formula','adduct','mz_calc','delta_ppm','neutral_mass','database','ref_id','source_organisms','isotopes','isotope_score','isotope_of'];
+function exportCSV(){const hdr=['mz_observed','annotation','formula','adduct','mz_calc','delta_ppm','neutral_mass','database','ref_id','source_organisms','theoretical_isotopes','isotopes','isotope_score','isotope_of'];
  const lines=[hdr.join(',')];RESULTS.filter(r=>!r.unmatched).forEach(r=>{
-  lines.push([r.mz.toFixed(5),'"'+(r.name||'').replace(/"/g,"'")+'"',r.formula,'"'+r.adduct+'"',r.theo.toFixed(5),r.ppm.toFixed(3),r.neutral.toFixed(5),srcTag(r),r.id||'','"'+(r.note||'')+'"','"'+(r.iso||[]).map(isoText).join('; ')+'"',r.iso?r.isoScore:'',r.isoOf?r.isoOf.mz.toFixed(5):''].join(','));});
+  lines.push([r.mz.toFixed(5),'"'+(r.name||'').replace(/"/g,"'")+'"',r.formula,'"'+r.adduct+'"',r.theo.toFixed(5),r.ppm.toFixed(3),r.neutral.toFixed(5),srcTag(r),r.id||'','"'+(r.note||'')+'"','"'+(r.theoIso||[]).map(e=>isoLab(e.k)+' '+e.mz.toFixed(5)+' '+e.pb.toFixed(2)+'%').join('; ')+'"','"'+(r.iso||[]).map(isoText).join('; ')+'"',r.iso?r.isoScore:'',r.isoOf?r.isoOf.mz.toFixed(5):''].join(','));});
  const blob=new Blob([lines.join('\n')],{type:'text/csv'});const a=document.createElement('a');
  a.href=URL.createObjectURL(blob);a.download='msi_annotations.csv';a.click();}
 function loadExample(){
