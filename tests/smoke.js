@@ -88,6 +88,18 @@ const near = (a, b, d) => Math.abs(a - b) <= d;
   const csv = fs.readFileSync(await dl.path(), 'utf8');
   check('CSV export has score and plausibility columns', /score/.test(csv.split('\n')[0]) && /plausibility/.test(csv.split('\n')[0]));
 
+  // 7. uploaded database and resolution settings survive a reload
+  const csvFile = path.join(require('os').tmpdir(), 'smoke_db.csv');
+  fs.writeFileSync(csvFile, 'name,formula,id\nSmokeine,C9H11NO2,X1\n');
+  await page.setInputFiles('#dbFile', csvFile);
+  await page.waitForTimeout(300);
+  await page.selectOption('#resType', 'tof'); await page.fill('#resR', '45000'); await page.dispatchEvent('#resR', 'change');
+  await page.reload(); await page.waitForTimeout(800);
+  const kept = await page.evaluate(() => ({ db: CUSTOM.map(c => c.label), t: document.getElementById('resType').value, R: document.getElementById('resR').value }));
+  check('uploaded database kept after reload', kept.db.includes('smoke_db'), kept);
+  check('resolution setting kept after reload', kept.t === 'tof' && kept.R === '45000', kept);
+  check('page stays small (built-in databases load on demand)', fs.statSync(path.join(ROOT, 'index.html')).size < 500000);
+
   check('no JavaScript errors', errors.length === 0, errors);
   await browser.close(); server.close();
   console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

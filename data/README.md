@@ -9,6 +9,7 @@ Each file's `meta` block records its source, build date and citation.
 | `hmdb_detected.json`, `hmdb_expected.json` | [HMDB](https://hmdb.ca), "All Metabolites" XML | Free for non-commercial use; commercial use or redistribution requires permission from the HMDB authors. Cite HMDB. | `tools/build_hmdb.py` or `tools/build_hmdb.R` |
 | `coral.json` | [LOTUS](https://lotus.naturalproducts.net) via Wikidata, compounds found in class Anthozoa | CC0 1.0 | `tools/build_coral.py` or `tools/build_coral.R` |
 | `cmnpd.json` | [CMNPD](https://www.cmnpd.org) SDF export | CC BY-NC-SA 4.0. This derived file is shared under the same license. | `tools/build_cmnpd.py` |
+| `builtin_*.json` (ECMDB, PaMet, LMSD, SubtiWiki, MiMeDB, CyanoMetDB) | The same tables that used to be embedded in `index.html`, moved out so the page loads fast. Format `{meta, items:[{n, f, m, k, i}]}`. | As for each original database | — |
 
 This tool is non-commercial academic software. Anyone reusing these tables for commercial
 purposes must obtain permission from HMDB and CMNPD.
