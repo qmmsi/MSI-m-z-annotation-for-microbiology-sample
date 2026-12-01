@@ -147,6 +147,11 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
    <label class="chk"><input type="checkbox" id="isoOn" checked> Check M+1 / M+2 isotope peaks</label>
    <label>Allowed intensity-ratio deviation (%)</label>
    <input type="number" id="isoTol" value="30" min="5" step="5">
+   <label>Mass resolving power (isotope fine structure)</label>
+   <div style="display:flex;gap:6px"><select id="resType" style="flex:1" onchange="saveRes()">
+     <option value="orbitrap">Orbitrap (R ∝ 1/√m)</option><option value="fticr">FT-ICR (R ∝ 1/m)</option><option value="tof">TOF (R constant)</option><option value="unit">Unit mass (merge all)</option></select>
+    <input type="number" id="resR" value="120000" min="1000" step="10000" style="flex:1" onchange="saveRes()" title="R = m/Δm (FWHM) at m/z 200"></div>
+   <div class="hint">R at m/z 200. Isotopologues that the instrument can separate (e.g. ³⁴S vs ¹³C₂ at M+2) are shown and matched as separate peaks.</div>
    <div class="hint">For every annotation the theoretical isotope pattern of the ion (formula + adduct, incl. ¹³C, ¹⁵N, ¹⁸O, ³⁴S, ³⁷Cl, ⁸¹Br, ⁴¹K …) is compared with the peaks in your list, using the same ppm tolerance. Ratios need intensities in the 2nd column. Peaks that look like the ¹³C isotope of a stronger peak are flagged.</div>
    <label style="margin-top:10px">Theoretical isotope calculator</label>
    <div style="display:flex;gap:6px"><input type="text" id="icFormula" placeholder="formula, e.g. C20H32O2" style="flex:2" onkeydown="if(event.key==='Enter')isoCalc()">
@@ -170,6 +175,8 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
    <label class="chk" style="display:inline-flex;margin-left:14px"><input type="checkbox" id="hideUnmatched" onchange="renderResults()"> Hide unmatched</label>
    <label class="chk" style="display:inline-flex;margin-left:14px"><input type="checkbox" id="hideIso" onchange="renderResults()"> Hide isotope peaks</label>
    <label class="chk" style="display:inline-flex;margin-left:14px"><input type="checkbox" id="isoOnly" onchange="renderResults()"> Only isotope-supported</label>
+   <label class="chk" style="display:inline-flex;margin-left:14px"><input type="checkbox" id="hideImpl" onchange="renderResults()"> Hide implausible</label>
+   <label class="chk" style="display:inline-flex;margin-left:14px"><input type="checkbox" id="groupIso" checked onchange="renderResults()"> Group isomers</label>
   </div>
   <div id="tableWrap"><table id="resultTable"><thead></thead><tbody></tbody></table></div>
   <div id="empty" class="muted" style="padding:40px;text-align:center">Load peaks, pick a database, and click <b>Run annotation</b>.</div>
@@ -236,7 +243,7 @@ function loadSource(s){
  return s._p;}
 function srcData(s){if(s.data)return s.data;if(!s._n)s._n=(s.raw||[]).map(c=>norm(c,s.key));return s._n;}
 let CUSTOM=[]; // uploaded CSV sources
-let MINE=loadMine(); // manually-added metabolites (persisted)
+let MINE=null; // manually-added metabolites (persisted)
 function mineSource(){return {key:'mine',label:'My metabolites',org:'added by me',def:true,data:MINE.map(c=>norm(c,'mine'))};}
 function extras(){return [mineSource(),...CUSTOM];}
 
@@ -247,7 +254,7 @@ function buildDbList(){
   const checked=(s.key in prev)?prev[s.key]:s.def;
   const d=document.createElement('div');d.className='dbrow';
   d.innerHTML=`<input type="checkbox" data-db="${s.key}" ${checked?'checked':''} style="width:16px;height:16px;accent-color:var(--acc)">
-   <div><div class="nm">${s.label}</div><div class="og">${s.org}</div></div>
+   <div><div class="nm">${h(s.label)}</div><div class="og">${h(s.org)}</div></div>
    <div style="margin-left:auto;font-family:ui-monospace,Menlo,monospace;color:var(--mut);font-size:12px">${srcCount(s)}</div>`;
   el.appendChild(d);
   if(s.url){const cb=d.querySelector('input');cb.addEventListener('change',()=>{if(cb.checked)loadSource(s).catch(()=>{});});
@@ -277,7 +284,7 @@ function addMine(){
  saveMine();
  document.getElementById('mName').value='';document.getElementById('mForm').value='';document.getElementById('mId').value='';
  msg.style.color='var(--good)';
- msg.innerHTML=`Added <b>${name}</b> — neutral mass ${m.toFixed(4)}, [M+H]⁺ ${(m+1.00727647).toFixed(4)}, [M−H]⁻ ${(m-1.00727647).toFixed(4)}`;
+ msg.innerHTML=`Added <b>${h(name)}</b> — neutral mass ${m.toFixed(4)}, [M+H]⁺ ${(m+1.00727647).toFixed(4)}, [M−H]⁻ ${(m-1.00727647).toFixed(4)}`;
  buildDbList();renderMineList();
 }
 function delMine(i){MINE.splice(i,1);saveMine();buildDbList();renderMineList();}
@@ -305,12 +312,12 @@ function importMine(input){
 function renderMineList(){
  const el=document.getElementById('mineList');
  if(!MINE.length){el.innerHTML='<div class="hint">No metabolites added yet. They are saved in this browser and reused next time.</div>';return;}
- el.innerHTML=MINE.map((c,i)=>`<div class="mine-item"><span><b>${c.name}</b> <span class="muted">${c.formula}</span> · <span class="muted">${c.mass.toFixed(4)}</span></span><span class="del" title="remove" onclick="delMine(${i})">×</span></div>`).join('');
+ el.innerHTML=MINE.map((c,i)=>`<div class="mine-item"><span><b>${h(c.name)}</b> <span class="muted">${h(c.formula)}</span> · <span class="muted">${c.mass.toFixed(4)}</span></span><span class="del" title="remove" onclick="delMine(${i})">×</span></div>`).join('');
 }
 
 // ----- custom adducts: parsed from "[nM±group±group]z±" and kept in this browser -----
 const ELECTRON=0.000548579909;
-let CUSTOM_AD=loadCustomAdducts();
+let CUSTOM_AD=[];
 function loadCustomAdducts(){try{return JSON.parse(localStorage.getItem('msi_custom_adducts'))||[];}catch(e){return [];}}
 function saveCustomAdducts(){try{localStorage.setItem('msi_custom_adducts',JSON.stringify(CUSTOM_AD));}catch(e){}syncChanged();}
 function parseAdduct(expr){
@@ -347,8 +354,8 @@ function buildAdducts(){
  allAdducts().forEach(a=>{const el=document.createElement('label');el.className='chk';
   const on=(a.id in prev)?prev[a.id]:a.def;
   el.title=`m/z = (${a.n}·M ${a.shift>=0?'+':'−'} ${Math.abs(a.shift).toFixed(5)}) / ${a.z}`;
-  el.innerHTML=`<input type="checkbox" data-ad="${a.id}" ${on?'checked':''}><span>${a.label}</span>`+
-   (a.custom?`<span class="del" title="remove" style="margin-left:auto;cursor:pointer;color:var(--bad);font-weight:700" onclick="event.preventDefault();delAdduct('${a.id.replace(/'/g,"\\'")}')">×</span>`:'');
+  el.innerHTML=`<input type="checkbox" data-ad="${h(a.id)}" ${on?'checked':''}><span>${h(a.label)}</span>`+
+   (a.custom?`<span class="del" title="remove" style="margin-left:auto;cursor:pointer;color:var(--bad);font-weight:700" onclick="event.preventDefault();delAdduct(this.dataset.id)" data-id="${h(a.id)}">×</span>`:'');
   (a.mode==='pos'?pos:neg).appendChild(el);});
 }
 function selectedAdducts(){const on=[...document.querySelectorAll('[data-ad]')].filter(c=>c.checked).map(c=>c.dataset.ad);return allAdducts().filter(a=>on.includes(a.id));}
@@ -384,7 +391,11 @@ const ISO={H:[[0,0,0.999885],[1,1.0062767,0.000115]],C:[[0,0,0.9893],[1,1.003354
  Si:[[0,0,0.92223],[1,0.9995681,0.04685],[2,1.9968437,0.03092]],Mg:[[0,0,0.7899],[1,1.0005814,0.1],[2,1.9968401,0.1101]],
  Fe:[[-2,-1.9953614,0.05845],[0,0,0.91754],[1,1.0009355,0.02119],[2,1.9993325,0.00282]],Cu:[[0,0,0.6915],[2,1.9981778,0.3085]],
  Zn:[[0,0,0.4917],[2,1.9970419,0.2773],[3,2.9978474,0.0404],[4,3.9951627,0.1845]],Ca:[[0,0,0.96941],[2,1.9970378,0.00647],[4,3.9976854,0.02086]],
- Se:[[-4,-3.9959,0.0089],[-2,-1.9993,0.0937],[-1,-1.0004,0.0763],[0,0,0.2377],[2,1.9998,0.4961],[4,3.9996,0.0873]]};
+ Se:[[-6,-5.9940449,0.0089],[-4,-3.9973077,0.0937],[-3,-2.9966073,0.0763],[-2,-1.9992122,0.2377],[0,0,0.4961],[2,2.0001781,0.0873]]};
+// isotope names, same order as ISO
+const ISO_NAME={H:['','²H'],C:['','¹³C'],N:['','¹⁵N'],O:['','¹⁷O','¹⁸O'],S:['','³³S','³⁴S','³⁶S'],Cl:['','³⁷Cl'],Br:['','⁸¹Br'],K:['','⁴⁰K','⁴¹K'],
+ Si:['','²⁹Si','³⁰Si'],Mg:['','²⁵Mg','²⁶Mg'],Fe:['⁵⁴Fe','','⁵⁷Fe','⁵⁸Fe'],Cu:['','⁶⁵Cu'],Zn:['','⁶⁶Zn','⁶⁷Zn','⁶⁸Zn'],Ca:['','⁴²Ca','⁴⁴Ca'],
+ Se:['⁷⁴Se','⁷⁶Se','⁷⁷Se','⁷⁸Se','','⁸²Se']};;
 function formulaComp(f){let i=0;function parse(){let c={};while(i<f.length){let ch=f[i];
  if(ch==='('){i++;let s=parse();let m=/^\d+/.exec(f.slice(i));let mu=m?+m[0]:1;if(m)i+=m[0].length;for(let k in s)c[k]=(c[k]||0)+s[k]*mu;}
  else if(ch===')'){i++;return c;}
@@ -398,30 +409,51 @@ function adductComp(a){let expr=ADD_COMP[a.id];
  while((t=re.exec(expr))){const s=t[1]==='+'?1:-1,k=t[2]?+t[2]:1,g=formulaComp(t[3]);for(const el in g)c[el]=(c[el]||0)+s*k*g[el];}
  return c;}
 const ISO_CACHE=new Map();
-// returns {1:{rel,dm},2:{rel,dm},...} relative to the monoisotopic (shift 0) peak
-function isoPattern(comp){const key=Object.keys(comp).sort().map(k=>k+comp[k]).join('');if(ISO_CACHE.has(key))return ISO_CACHE.get(key);
- let dist=new Map([[0,[1,0]]]); // shift -> [prob, prob*massoffset]
- for(const el in comp){const iso=ISO[el];const n=comp[el];if(!iso||n<=0)continue;
+// isotopic fine structure: [{k (nominal shift), dm (mass offset), p (probability), lab}], isotopologues closer than 0.1 mDa merged
+function isoFine(comp){const key=Object.keys(comp).sort().map(k=>k+comp[k]).join('');if(ISO_CACHE.has(key))return ISO_CACHE.get(key);
+ let dist=new Map([['0:0',{k:0,dm:0,p:1,lab:'',lp:1}]]);
+ for(const el in comp){const iso=ISO[el],names=ISO_NAME[el];const n=comp[el];if(!iso||n<=0)continue;
   for(let r=0;r<n;r++){const nd=new Map();
-   for(const [sh,[p,pm]] of dist)for(const [is,dm,ab] of iso){const k=sh+is;if(k<-8||k>6)continue;const q=p*ab;if(q<1e-12)continue;
-    const cur=nd.get(k)||[0,0];cur[0]+=q;cur[1]+=pm*ab+q*dm;nd.set(k,cur);}
+   for(const e of dist.values())iso.forEach(([is,dm,ab],j)=>{const k=e.k+is;if(k<-8||k>6)return;const q=e.p*ab;if(q<1e-9)return;
+    const m=e.dm+dm,key=k+':'+Math.round(m*1e4),lab=names[j]?(e.lab?e.lab+' ':'')+names[j]:e.lab;
+    const cur=nd.get(key);if(!cur)nd.set(key,{k,dm:m,p:q,lab,lp:q});
+    else{cur.dm=(cur.dm*cur.p+m*q)/(cur.p+q);cur.p+=q;if(q>cur.lp){cur.lp=q;cur.lab=lab;}}});
    dist=nd;}}
- const p0=(dist.get(0)||[0])[0],out={};
- for(const [k,[p,pm]] of dist)if(k!==0&&p0>0)out[k]={rel:p/p0,dm:pm/p};
- ISO_CACHE.set(key,out);return out;}
+ const out=[...dist.values()];ISO_CACHE.set(key,out);return out;}
+// "¹³C ¹³C ³⁴S" -> "¹³C₂ ³⁴S"
+function compactLab(l){if(!l)return '';const c={};l.split(' ').forEach(t=>c[t]=(c[t]||0)+1);
+ return Object.entries(c).map(([t,n])=>t+(n>1?String(n).replace(/\d/g,d=>'₀₁₂₃₄₅₆₇₈₉'[d]):'')).join(' ');}
+// mass resolving power: settings in the 4b card (FWHM, R = m/Δm)
+function saveRes(){try{localStorage.setItem('msi_res',JSON.stringify(resSettings()));}catch(e){}}
+function loadRes(){try{const v=JSON.parse(localStorage.getItem('msi_res'));if(v){document.getElementById('resType').value=v.t;document.getElementById('resR').value=v.R;}}catch(e){}}
+function resSettings(){const t=(document.getElementById('resType')||{}).value||'orbitrap';const R=parseFloat((document.getElementById('resR')||{}).value)||120000;return {t,R};}
+function resolvingPower(mz,set){set=set||resSettings();if(set.t==='unit')return 0;
+ return set.t==='orbitrap'?set.R*Math.sqrt(200/mz):set.t==='fticr'?set.R*200/mz:set.R;}
+// pattern as the instrument would see it: fine-structure peaks closer than one FWHM are merged
+// returns [{k, dm, rel (to monoisotopic), lab}] sorted by m/z
+function isoPattern(comp,mz0,z,set){const fine=isoFine(comp);const Rm=mz0?resolvingPower(mz0,set):0;const fwhm=Rm?mz0/Rm:Infinity;
+ const byK=new Map();fine.forEach(e=>{if(!byK.has(e.k))byK.set(e.k,[]);byK.get(e.k).push(e);});
+ const out=[];
+ for(const [k,L] of byK){L.sort((x,y)=>x.dm-y.dm);let cl=null;
+  for(const e of L){if(cl&&(e.dm-cl.last)/(z||1)<fwhm){cl.dm=(cl.dm*cl.p+e.dm*e.p)/(cl.p+e.p);cl.p+=e.p;cl.last=e.dm;if(e.p>cl.lp){cl.lp=e.p;cl.lab=e.lab;}}
+   else{cl={k,dm:e.dm,p:e.p,lab:e.lab,lp:e.p,last:e.dm};out.push(cl);}}}
+ const mono=out.filter(e=>e.k===0).sort((x,y)=>y.p-x.p)[0];const p0=mono?mono.p:1;
+ return out.map(e=>({k:e.k,dm:e.dm,rel:e.p/p0,lab:compactLab(e.lab),mono:e===mono})).filter(e=>e.rel>=1e-4).sort((x,y)=>x.dm-y.dm);}
 // elemental composition of the whole ion: formula × n + adduct atoms
 function ionComp(formula,a){const comp=formulaComp(formula);for(const el in comp)comp[el]*=a.n;const ac=adductComp(a);for(const el in ac)comp[el]=(comp[el]||0)+ac[el];return comp;}
 // theoretical distribution: [{k, mz, pm (% of M), pb (% of most abundant)}], peaks >= 0.1 % of the base peak
-function theoDist(comp,mz0,z){const pat=isoPattern(comp);const L=[{k:0,mz:mz0,rel:1}];
- for(const k in pat)L.push({k:+k,mz:mz0+pat[k].dm/z,rel:pat[k].rel});
- const top=Math.max(...L.map(e=>e.rel));
- return L.map(e=>({k:e.k,mz:e.mz,pm:100*e.rel,pb:100*e.rel/top})).filter(e=>e.pb>=0.1).sort((a,b)=>a.k-b.k);}
+function theoDist(comp,mz0,z){const pat=isoPattern(comp,mz0,z);
+ const top=Math.max(...pat.map(e=>e.rel));
+ const L=pat.map(e=>({k:e.k,mz:mz0+e.dm/z,pm:100*e.rel,pb:100*e.rel/top,lab:e.lab,mono:e.mono})).filter(e=>e.pb>=0.1);
+ // several resolved peaks at one nominal mass (fine structure): name them by their main isotopes
+ const nk={};L.forEach(e=>{if(e.pb>=0.5)nk[e.k]=(nk[e.k]||0)+1;});L.forEach(e=>e.multi=nk[e.k]>1);return L;}
 function isoLab(k){return k===0?'M':k>0?'M+'+k:'M−'+(-k);}
+function peakLab(e){return isoLab(e.k)+(e.multi&&e.lab&&!e.mono?' ('+e.lab+')':'');}
 function pct(v){return v>=10?v.toFixed(1):v>=1?v.toFixed(2):v.toFixed(2);}
 function theoCell(r){if(!r.theoIso)return '';const L=r.theoIso.filter(e=>e.pb>=0.5).slice(0,5);
- const tip=r.theoIso.map(e=>`${isoLab(e.k)}  ${e.mz.toFixed(4)}  ${pct(e.pb)}%`).join('\n');
- return `<span class="small" title="m/z and abundance relative to the most abundant peak\n${tip}">`+L.map(e=>`${isoLab(e.k)} <span class="muted">${e.mz.toFixed(4)}</span> <b>${pct(e.pb)}%</b>`).join('<br>')+'</span>'+
-  `<br><a href="#" class="small" onclick="compareRow(${RESULTS.indexOf(r)});return false">compare ›</a>`;}
+ const tip=r.theoIso.map(e=>`${peakLab(e)}  ${e.mz.toFixed(4)}  ${pct(e.pb)}%`).join('\n');
+ return `<span class="small" title="m/z and abundance relative to the most abundant peak\n${tip}">`+L.map(e=>`${peakLab(e)} <span class="muted">${e.mz.toFixed(4)}</span> <b>${pct(e.pb)}%</b>`).join('<br>')+'</span>'+
+  `<br><a href="#" class="small" onclick="compareRow(${r._i});return false">compare ›</a>`;}
 // fill the calculator from one annotation, taking observed peaks near each theoretical m/z from the peak list
 function compareRow(i){const r=RESULTS[i];if(!r)return;const tol=parseFloat(document.getElementById('ppm').value)||5;
  document.getElementById('icFormula').value=r.formula;fillIcAdducts();document.getElementById('icAdduct').value=r.adId;
@@ -431,7 +463,7 @@ function compareRow(i){const r=RESULTS[i];if(!r)return;const tol=parseFloat(docu
  document.getElementById('icObs').value=obs.map(p=>p.mz+(p.intensity!=null?', '+p.intensity:'')).join('\n');
  isoCalc(r.name);document.getElementById('icOut').scrollIntoView({behavior:'smooth',block:'start'});}
 function fillIcAdducts(){const sel=document.getElementById('icAdduct'),cur=sel.value;
- sel.innerHTML='<option value="">neutral M</option>'+allAdducts().map(a=>`<option value="${a.id}">${a.label}</option>`).join('');
+ sel.innerHTML='<option value="">neutral M</option>'+allAdducts().map(a=>`<option value="${h(a.id)}">${h(a.label)}</option>`).join('');
  sel.value=[...sel.options].some(o=>o.value===cur)?cur:'M+H';}
 function isoCalc(title){title=typeof title==='string'?title:'';const f=document.getElementById('icFormula').value.trim().replace(/\s+/g,''),out=document.getElementById('icOut');
  if(!document.getElementById('icAdduct').options.length)fillIcAdducts();
@@ -444,47 +476,65 @@ function isoCalc(title){title=typeof title==='string'?title:'';const f=document.
  const obsAll=parsePeaks(document.getElementById('icObs').value);
  // match each theoretical peak to the closest observed peak within the ppm tolerance
  L.forEach(e=>{e.o=null;for(const p of obsAll){const d=(p.mz-e.mz)/e.mz*1e6;if(Math.abs(d)<=tol&&(!e.o||Math.abs(d)<Math.abs(e.ppm))){e.o=p;e.ppm=d;}}});
- const mono=L.find(e=>e.k===0),haveObs=obsAll.length>0,base=mono&&mono.o&&mono.o.intensity;
+ const mono=L.find(e=>e.mono),haveObs=obsAll.length>0,base=mono&&mono.o&&mono.o.intensity;
  let rows='',score='',vis=L.filter(e=>e.pb>=0.5||e.o);
  if(haveObs&&base){
   let dev=0,sumT=0,okN=0,tested=0;
-  vis.forEach(e=>{e.obsPct=e.o&&e.o.intensity!=null?100*e.o.intensity/base:0;if(e.k!==0){dev+=Math.abs(e.obsPct-e.pm);sumT+=e.pm;}
-   if(e.k!==0&&e.pm>=2){tested++;e.ok=e.o&&Math.abs(e.obsPct-e.pm)<=e.pm*rTol/100;if(e.ok)okN++;}});
+  vis.forEach(e=>{e.obsPct=e.o&&e.o.intensity!=null?100*e.o.intensity/base:0;if(!e.mono){dev+=Math.abs(e.obsPct-e.pm);sumT+=e.pm;}
+   if(!e.mono&&e.pm>=2){tested++;e.ok=e.o&&Math.abs(e.obsPct-e.pm)<=e.pm*rTol/100;if(e.ok)okN++;}});
   const sim=sumT?Math.max(0,100*(1-dev/sumT)):0,cls=sim>=80&&okN===tested?'err-lo':sim>=60?'err-mid':'err-hi';
   score=`<div style="margin:6px 0"><b class="${cls}">Isotope match score ${sim.toFixed(0)} / 100</b> · ${okN}/${tested} isotope peaks (≥ 2 %) within ±${rTol} % of theory · m/z tolerance ${tol} ppm<div class="hint">score = 100 × (1 − Σ|obs − theor| / Σ theor) over M+1, M+2 …, with intensities relative to M</div></div>`;}
  else if(haveObs)score='<div class="hint err-mid">No observed peak (with intensity) at the monoisotopic m/z, so ratios cannot be compared.</div>';
  rows=vis.map(e=>{const o=e.o,hasI=o&&o.intensity!=null&&base;
   const dev=hasI?(e.obsPct-e.pm):null,mark=!haveObs?'':!o?(e.pm>=2?'<span class="err-hi">✗ missing</span>':'<span class="muted">–</span>'):
-   e.k===0?'':e.pm<2?'<span class="muted">found</span>':e.ok?'<span class="err-lo">✓</span>':hasI?'<span class="err-mid">≠</span>':'<span class="muted">found</span>';
-  return `<tr><td>${isoLab(e.k)}</td><td class="num">${e.mz.toFixed(5)}</td><td class="num">${pct(e.pm)}</td>`+
+   e.mono?'':e.pm<2?'<span class="muted">found</span>':e.ok?'<span class="err-lo">✓</span>':hasI?'<span class="err-mid">≠</span>':'<span class="muted">found</span>';
+  return `<tr><td>${peakLab(e)}</td><td class="num">${e.mz.toFixed(5)}</td><td class="num">${pct(e.pm)}</td>`+
    (haveObs?`<td class="num">${o?o.mz.toFixed(5):'–'}</td><td class="num">${o?(e.ppm>=0?'+':'')+e.ppm.toFixed(2):'–'}</td><td class="num">${hasI?pct(e.obsPct):'–'}</td><td class="num">${dev!=null?(dev>=0?'+':'')+dev.toFixed(1):'–'}</td><td>${mark}</td>`:`<td class="num">${pct(e.pb)}</td>`)+'</tr>';}).join('');
  const hdr=haveObs?'<th>Peak</th><th class="num">theor. m/z</th><th class="num">theor. % of M</th><th class="num">obs. m/z</th><th class="num">Δ ppm</th><th class="num">obs. % of M</th><th class="num">Δ (points)</th><th></th>'
   :'<th>Peak</th><th class="num">m/z</th><th class="num">% of M</th><th class="num">% of max</th>';
  // overlay plot: theoretical (bars) vs observed (dots), both relative to M = 100
  const P=vis,W=360,H=140,mx=Math.max(100,...P.map(e=>Math.max(e.pm,e.obsPct||0))),bw=W/P.length;
  const svg=`<svg viewBox="0 0 ${W} ${H+18}" style="width:100%;max-width:420px;display:block;margin-top:6px">`+P.map((e,j)=>{const x=j*bw+bw/2,h=H*e.pm/mx;
-   return `<rect x="${x-bw*0.3}" y="${H-h}" width="${bw*0.6}" height="${h}" fill="var(--acc)" opacity="0.55"><title>${isoLab(e.k)} theor. ${pct(e.pm)} %</title></rect>`+
-    (e.o&&e.obsPct!=null&&haveObs&&base?`<line x1="${x-bw*0.35}" x2="${x+bw*0.35}" y1="${H-H*e.obsPct/mx}" y2="${H-H*e.obsPct/mx}" stroke="var(--warn)" stroke-width="3"><title>${isoLab(e.k)} obs. ${pct(e.obsPct)} %</title></line>`:'')+
-    `<text x="${x}" y="${H+13}" font-size="10" text-anchor="middle" fill="var(--mut)">${isoLab(e.k)}</text>`;}).join('')+
+   return `<rect x="${x-bw*0.3}" y="${H-h}" width="${bw*0.6}" height="${h}" fill="var(--acc)" opacity="0.55"><title>${peakLab(e)} theor. ${pct(e.pm)} %</title></rect>`+
+    (e.o&&e.obsPct!=null&&haveObs&&base?`<line x1="${x-bw*0.35}" x2="${x+bw*0.35}" y1="${H-H*e.obsPct/mx}" y2="${H-H*e.obsPct/mx}" stroke="var(--warn)" stroke-width="3"><title>${peakLab(e)} obs. ${pct(e.obsPct)} %</title></line>`:'')+
+    `<text x="${x}" y="${H+13}" font-size="10" text-anchor="middle" fill="var(--mut)">${peakLab(e)}</text>`;}).join('')+
    `<line x1="0" x2="${W}" y1="${H}" y2="${H}" stroke="var(--line)"/></svg>`+
    (haveObs&&base?'<div class="hint">bars = theoretical, orange lines = observed (relative to M = 100 %)</div>':'');
- out.innerHTML=`<div class="card" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Isotope pattern${title?' · '+title:''}</h3><a href="#" class="small" onclick="document.getElementById('icOut').innerHTML='';return false">close ✕</a></div>
-  <div class="hint">${a.label} · ion ${ion} · m/z of M ${mz0.toFixed(5)}</div>${score}
+ out.innerHTML=`<div class="card" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Isotope pattern${title?' · '+h(title):''}</h3><a href="#" class="small" onclick="document.getElementById('icOut').innerHTML='';return false">close ✕</a></div>
+  <div class="hint">${h(a.label)} · ion ${ion} · m/z of M ${mz0.toFixed(5)}</div>${score}
   <div style="overflow-x:auto"><table class="small" style="width:100%;margin-top:4px"><tr>${hdr}</tr>${rows}</table></div>${svg}</div>`;}
+// ----- formula plausibility (RDBE / nitrogen rule, element ratios after Kind & Fiehn 2007, adduct feasibility) -----
+function plausibility(formula,a){const c=formulaComp(formula),w=[];const C=c.C||0,H=c.H||0;
+ const hal=(c.F||0)+(c.Cl||0)+(c.Br||0)+(c.I||0),mono=(c.Na||0)+(c.K||0);
+ const rdbe=C+(c.Si||0)-(H+hal+mono)/2+((c.N||0)+(c.P||0))/2+1;
+ if(rdbe<0)w.push('RDBE '+rdbe+' < 0');
+ else if(Math.abs(rdbe-Math.round(rdbe))>0.01)w.push('RDBE '+rdbe+' is not whole: fails the nitrogen rule for a neutral molecule (charged/radical entry? then [M]⁺ fits better than '+a.label+')');
+ if(C>0){const r=(e,mx)=>{if((c[e]||0)/C>mx)w.push(e+'/C '+((c[e]||0)/C).toFixed(2)+' > '+mx);};
+  if(H/C<0.2||H/C>3.1)w.push('H/C '+(H/C).toFixed(2)+' outside 0.2–3.1');r('N',1.3);r('O',1.2);r('P',0.3);r('S',0.8);r('F',1.5);r('Cl',0.8);r('Br',0.8);}
+ const ion=ionComp(formula,a);for(const el in ion)if(ion[el]<0){w.push(a.label+' needs more '+el+' than the molecule has');break;}
+ return w;}
+// combined 0–100 score: mass error 50 %, isotope fit 30 %, other adducts of the same compound 20 %; halved when implausible
+function scoreRow(r,tol){const sm=Math.exp(-0.5*Math.pow(r.ppm/(tol/2),2));
+ const si=r.isoFit==null?0.5:r.isoFit,sa=Math.min(1,(r.adSupport||[]).length/2);
+ return Math.round(100*(0.5*sm+0.3*si+0.2*sa)*(r.plaus&&r.plaus.length?0.5:1));}
 // look for M+1 / M+2 of one annotation in the peak list
 function isoCheck(r,a,c,tol,ratioTol,sorted){
- const pat=isoPattern(ionComp(c.formula,a)),res=[];
- for(const k of [1,2]){const t=pat[k];if(!t||t.rel<0.005)continue;
+ const pat=r.theoIso||[],res=[];
+ for(const t0 of pat){if(t0.k!==1&&t0.k!==2||t0.pm<0.5)continue;const t={dm:(t0.mz-r.theo)*a.z,rel:t0.pm/100},k=t0.k;
   const target=r.mz+t.dm/a.z,w=target*tol/1e6;
   let lo=lowerBound(sorted.mz,target-w),best=null;
   for(let i=lo;i<sorted.mz.length&&sorted.mz[i]<=target+w;i++){const pk=sorted.pk[i];if(!best||Math.abs(pk.mz-target)<Math.abs(best.mz-target))best=pk;}
-  const e={k,theo:t.rel,found:!!best};
+  const e={k,theo:t.rel,found:!!best,lab:t0.multi?t0.lab:''};
   if(best&&best.intensity!=null&&r.intensity){e.obs=best.intensity/r.intensity;e.ok=Math.abs(e.obs-t.rel)<=t.rel*ratioTol/100;}
   else if(best)e.ok=null;
   res.push(e);}
  const tested=res.filter(e=>e.theo>=0.02); // only expect isotopes ≥ 2 % to be visible
  const good=res.filter(e=>e.found&&e.ok!==false).length,bad=tested.filter(e=>!e.found||e.ok===false).length;
- return {iso:res,isoScore:good-bad};}
+ // 0..1: with intensities 1 − Σ|obs − theor| / Σ theor, otherwise the share of expected (≥ 2 %) isotope peaks that were found
+ let fit=null;const withI=res.filter(e=>e.obs!=null||!e.found);
+ if(r.intensity&&res.some(e=>e.obs!=null)){let d=0,t=0;withI.forEach(e=>{d+=Math.abs((e.obs||0)-e.theo);t+=e.theo;});fit=t?Math.max(0,1-d/t):null;}
+ else if(tested.length)fit=tested.filter(e=>e.found).length/tested.length;
+ return {iso:res,isoScore:good-bad,isoFit:fit};}
 async function runMatch(){
  PEAKS=parsePeaks(document.getElementById('mzInput').value);
  const tol=parseFloat(document.getElementById('ppm').value)||5;
@@ -521,13 +571,20 @@ async function runMatch(){
    for(let k=lo;k<hi;k++){const c=db[k];const theo=(a.n*c.mass+a.shift)/a.z;const err=(pk.mz-theo)/theo*1e6;
     if(err>tol||err<-tol)continue;
     const row={peakIdx:pi,mz:pk.mz,intensity:pk.intensity,isoOf:pk.isoOf,name:c.name,formula:c.formula,kegg:c.kegg,id:c.id,note:c.note,
-     adduct:a.label,adId:a.id,theo:theo,ppm:err,neutral:c.mass,source:c.source,isoScore:0};
+     adduct:a.label,adId:a.id,adMode:a.mode,theo:theo,ppm:err,neutral:c.mass,source:c.source,isoScore:0};
     row.theoIso=theoDist(ionComp(c.formula,a),theo,a.z);
     if(isoOn)Object.assign(row,isoCheck(row,a,c,tol,ratioTol,sorted));
+    row.plaus=plausibility(c.formula,a);
     matched=true;RESULTS.push(row);}
   }
   if(!matched)RESULTS.push({peakIdx:pi,mz:pk.mz,unmatched:true,isoOf:pk.isoOf});
  }
+ RESULTS.forEach((r,i)=>r._i=i);
+ // the same compound (formula) seen as other adducts of the same polarity on other peaks
+ const byF=new Map();RESULTS.forEach(r=>{if(r.unmatched)return;const k=r.formula;if(!byF.has(k))byF.set(k,[]);byF.get(k).push(r);});
+ RESULTS.forEach(r=>{if(r.unmatched)return;const o=byF.get(r.formula).filter(x=>x.peakIdx!==r.peakIdx&&x.adId!==r.adId&&x.adMode===r.adMode);
+  const seen=new Map();o.forEach(x=>{if(!seen.has(x.adId))seen.set(x.adId,x);});
+  r.adSupport=[...seen.values()].map(x=>({label:x.adduct,mz:x.mz}));r.score=scoreRow(r,tol);});
  document.getElementById('controls').style.display='block';
  renderResults();renderStats(tol,ads.length,db.length);
 }
@@ -541,51 +598,65 @@ function st(v,l){return `<div class="stat"><b>${v}</b><span>${l}</span></div>`;}
 const SRCLABEL={curated:'Curated',ecmdb:'ECMDB',pamet:'PaMet',lmsd:'LMSD',subti:'SubtiWiki',mimedb:'MiMeDB',cyano:'CyanoMetDB',tsm:'TSM',hmdb:'HMDB',hmdbx:'HMDB-pred',coral:'Coral',cmnpd:'CMNPD'};
 function srcTag(r){return SRCLABEL[r.source]||(CUSTOM.find(c=>c.key===r.source)||{}).label||r.source;}
 function refCell(r){
- if((r.source==='hmdb'||r.source==='hmdbx')&&r.id)return `<a href="https://hmdb.ca/metabolites/${r.id}" target="_blank">${r.id}</a>`;
- if(r.source==='cmnpd'&&r.id)return `<a href="https://www.cmnpd.org/compound-report-card/${r.id}" target="_blank">${r.id}</a>`;
- if(r.source==='coral'&&r.id)return `<a href="https://www.wikidata.org/wiki/${r.id}" target="_blank">${r.id}</a>`;
- if(r.source==='lmsd'&&r.id)return `<a href="https://www.lipidmaps.org/databases/lmsd/${r.id}" target="_blank">${r.id}</a>`;
- if(r.source==='mimedb'&&r.id)return `<a href="https://mimedb.org/metabolites/${r.id}" target="_blank">${r.id}</a>`;
- if(r.kegg)return `<a href="https://www.kegg.jp/entry/${r.kegg}" target="_blank">${r.kegg}</a>`;
- if(r.source==='ecmdb'&&r.id)return `<a href="https://ecmdb.ca/compounds/${r.id}" target="_blank">${r.id}</a>`;
- return r.id?`<span class="muted">${r.id}</span>`:'—';}
+ if((r.source==='hmdb'||r.source==='hmdbx')&&r.id)return `<a href="https://hmdb.ca/metabolites/${encodeURIComponent(r.id)}" target="_blank">${h(r.id)}</a>`;
+ if(r.source==='cmnpd'&&r.id)return `<a href="https://www.cmnpd.org/compound-report-card/${encodeURIComponent(r.id)}" target="_blank">${h(r.id)}</a>`;
+ if(r.source==='coral'&&r.id)return `<a href="https://www.wikidata.org/wiki/${encodeURIComponent(r.id)}" target="_blank">${h(r.id)}</a>`;
+ if(r.source==='lmsd'&&r.id)return `<a href="https://www.lipidmaps.org/databases/lmsd/${encodeURIComponent(r.id)}" target="_blank">${h(r.id)}</a>`;
+ if(r.source==='mimedb'&&r.id)return `<a href="https://mimedb.org/metabolites/${encodeURIComponent(r.id)}" target="_blank">${h(r.id)}</a>`;
+ if(r.kegg)return `<a href="https://www.kegg.jp/entry/${encodeURIComponent(r.kegg)}" target="_blank">${h(r.kegg)}</a>`;
+ if(r.source==='ecmdb'&&r.id)return `<a href="https://ecmdb.ca/compounds/${encodeURIComponent(r.id)}" target="_blank">${h(r.id)}</a>`;
+ return r.id?`<span class="muted">${h(r.id)}</span>`:'—';}
 
-let sortKey='ppm',sortDir=1;
+let sortKey='score',sortDir=-1;
+function h(v){return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function csvq(v){return '"'+String(v==null?'':v).replace(/"/g,'""')+'"';}
 function renderResults(){
  const bestOnly=document.getElementById('bestOnly').checked,hideUn=document.getElementById('hideUnmatched').checked;
  let rows=RESULTS.slice();
  if(document.getElementById('hideIso').checked)rows=rows.filter(r=>!r.isoOf);
  if(document.getElementById('isoOnly').checked)rows=rows.filter(r=>r.unmatched||(r.iso||[]).some(e=>e.found&&e.ok!==false));
- if(bestOnly){const best={};rows.filter(r=>!r.unmatched).forEach(r=>{if(!best[r.peakIdx]||Math.abs(r.ppm)<Math.abs(best[r.peakIdx].ppm))best[r.peakIdx]=r;});
+ if(document.getElementById('hideImpl').checked)rows=rows.filter(r=>r.unmatched||!(r.plaus&&r.plaus.length));
+ if(bestOnly){const best={};rows.filter(r=>!r.unmatched).forEach(r=>{const b=best[r.peakIdx];if(!b||r.score>b.score||r.score===b.score&&Math.abs(r.ppm)<Math.abs(b.ppm))best[r.peakIdx]=r;});
   const kept=Object.values(best),ki=new Set(kept.map(r=>r.peakIdx));rows=kept.concat(RESULTS.filter(r=>r.unmatched&&!ki.has(r.peakIdx)));}
  if(hideUn)rows=rows.filter(r=>!r.unmatched);
+ if(sortKey==='score')rows.sort((a,b)=>Math.abs(a.ppm)-Math.abs(b.ppm)); // tie-break
  rows.sort((a,b)=>{if(a.unmatched&&!b.unmatched)return 1;if(!a.unmatched&&b.unmatched)return -1;
   let va=a[sortKey],vb=b[sortKey];if(sortKey==='ppm'){va=Math.abs(a.ppm);vb=Math.abs(b.ppm);}
   if(sortKey==='theoIso'){const m1=r=>((r.theoIso||[]).find(e=>e.k===1)||{pm:0}).pm;va=m1(a);vb=m1(b);}
   if(typeof va==='string')return va.localeCompare(vb)*sortDir;return (va-vb)*sortDir;});
+ // isomers: same peak, same adduct, same formula -> one row
+ if(document.getElementById('groupIso').checked){const g=new Map(),out=[];
+  rows.forEach(r=>{if(r.unmatched){out.push(r);return;}const k=r.peakIdx+'|'+r.adId+'|'+r.formula;
+   if(g.has(k))g.get(k).isomers.push(r);else{const v={...r,isomers:[]};g.set(k,v);out.push(v);}});rows=out;}
  document.getElementById('empty').style.display=rows.length?'none':'block';
  const cols=[['mz','m/z (obs)','num'],['name','Annotation',''],['formula','Formula',''],['adduct','Adduct',''],
-  ['theo','m/z (calc)','num'],['ppm','Δ ppm','num'],['theoIso','Theor. isotopes',''],['isoScore','Isotope match',''],['source','DB',''],['id','Ref','']];
+  ['theo','m/z (calc)','num'],['ppm','Δ ppm','num'],['score','Score','num'],['theoIso','Theor. isotopes',''],['isoScore','Isotope match',''],['source','DB',''],['id','Ref','']];
  document.querySelector('#resultTable thead').innerHTML='<tr>'+cols.map(c=>`<th class="${c[2]}" onclick="setSort('${c[0]}')">${c[1]}</th>`).join('')+'</tr>';
  const isoTag=r=>r.isoOf?` <span class="badge" title="Looks like the M+${r.isoOf.n} isotope peak (${r.isoOf.via}, z=${r.isoOf.z}) of ${r.isoOf.mz.toFixed(4)}">M+${r.isoOf.n} of ${r.isoOf.mz.toFixed(4)}</span>`:'';
- const body=rows.map(r=>{if(r.unmatched)return `<tr><td class="num">${r.mz.toFixed(4)}</td><td class="muted" colspan="9">no match${isoTag(r)}</td></tr>`;
+ const body=rows.map(r=>{if(r.unmatched)return `<tr><td class="num">${r.mz.toFixed(4)}</td><td class="muted" colspan="10">no match${isoTag(r)}</td></tr>`;
   const ae=Math.abs(r.ppm),ec=ae<2?'err-lo':ae<5?'err-mid':'err-hi';
-  return `<tr><td class="num">${r.mz.toFixed(4)}${isoTag(r)}</td><td>${r.name}${r.note?` <span class="small muted">· ${r.note}</span>`:''}</td><td class="muted">${r.formula}</td>
-   <td>${r.adduct}</td><td class="num">${r.theo.toFixed(4)}</td>
-   <td class="num ppm ${ec}">${r.ppm>=0?'+':''}${r.ppm.toFixed(2)}</td><td>${theoCell(r)}</td><td>${isoCell(r)}</td>
-   <td><span class="badge">${srcTag(r)}</span></td><td>${refCell(r)}</td></tr>`;}).join('');
+  const iso=r.isomers&&r.isomers.length?` <span class="badge" title="${h([r.name,...r.isomers.map(x=>x.name+' ('+srcTag(x)+(x.id?' '+x.id:'')+')')].join('\n'))}">+${r.isomers.length} isomer${r.isomers.length>1?'s':''}</span>`:'';
+  const imp=r.plaus&&r.plaus.length?` <span class="err-mid" title="${h(r.plaus.join('\n'))}">⚠ implausible</span>`:'';
+  const sup=r.adSupport&&r.adSupport.length?`<br><span class="small err-lo" title="${h(r.adSupport.map(x=>x.label+' at m/z '+x.mz.toFixed(4)).join('\n'))}">also seen as ${h(r.adSupport.map(x=>x.label).join(', '))}</span>`:'';
+  const sc=r.score>=70?'err-lo':r.score>=45?'err-mid':'err-hi';
+  return `<tr><td class="num">${r.mz.toFixed(4)}${isoTag(r)}</td><td>${h(r.name)}${iso}${r.note?` <span class="small muted">· ${h(r.note)}</span>`:''}${imp}${sup}</td><td class="muted">${h(r.formula)}</td>
+   <td>${h(r.adduct)}</td><td class="num">${r.theo.toFixed(4)}</td>
+   <td class="num ppm ${ec}">${r.ppm>=0?'+':''}${r.ppm.toFixed(2)}</td><td class="num ${sc}" title="mass ${(50*Math.exp(-0.5*Math.pow(r.ppm/(parseFloat(document.getElementById('ppm').value)/2||2.5),2))).toFixed(0)}/50 · isotopes ${r.isoFit==null?'n/a':(30*r.isoFit).toFixed(0)+'/30'} · other adducts ${(20*Math.min(1,(r.adSupport||[]).length/2)).toFixed(0)}/20${r.plaus&&r.plaus.length?' · ×0.5 implausible':''}"><b>${r.score}</b></td><td>${theoCell(r)}</td><td>${isoCell(r)}</td>
+   <td><span class="badge">${h(srcTag(r))}</span></td><td>${refCell(r)}</td></tr>`;}).join('');
  document.querySelector('#resultTable tbody').innerHTML=body;
 }
-function isoText(e){const t=(100*e.theo).toFixed(e.theo<0.1?1:0);
- if(!e.found)return `M+${e.k} – (exp ${t}%)`;if(e.obs==null)return `M+${e.k} found (exp ${t}%)`;return `M+${e.k} ${(100*e.obs).toFixed(e.obs<0.1?1:0)}% (exp ${t}%)`;}
+function isoText(e){const t=(100*e.theo).toFixed(e.theo<0.1?1:0),L='M+'+e.k+(e.lab?' ('+e.lab+')':'');
+ if(!e.found)return `${L} – (exp ${t}%)`;if(e.obs==null)return `${L} found (exp ${t}%)`;return `${L} ${(100*e.obs).toFixed(e.obs<0.1?1:0)}% (exp ${t}%)`;}
 function isoCell(r){if(!r.iso)return '<span class="muted">—</span>';if(!r.iso.length)return '<span class="muted small">none expected</span>';
  return r.iso.map(e=>{const cls=!e.found?(e.theo>=0.02?'err-hi':'muted'):e.ok===false?'err-mid':'err-lo';
   const mark=!e.found?'✗':e.ok===false?'≠':'✓';return `<span class="${cls} small" title="${isoText(e)}">${mark} ${isoText(e)}</span>`;}).join('<br>');}
 function setSort(k){if(sortKey===k)sortDir*=-1;else{sortKey=k;sortDir=1;}renderResults();}
-function exportCSV(){const hdr=['mz_observed','annotation','formula','adduct','mz_calc','delta_ppm','neutral_mass','database','ref_id','source_organisms','theoretical_isotopes','isotopes','isotope_score','isotope_of'];
+function exportCSV(){const hdr=['mz_observed','annotation','formula','adduct','mz_calc','delta_ppm','score','neutral_mass','database','ref_id','source_organisms','plausibility','also_seen_as','theoretical_isotopes','isotopes','isotope_score','isotope_of'];
  const lines=[hdr.join(',')];RESULTS.filter(r=>!r.unmatched).forEach(r=>{
-  lines.push([r.mz.toFixed(5),'"'+(r.name||'').replace(/"/g,"'")+'"',r.formula,'"'+r.adduct+'"',r.theo.toFixed(5),r.ppm.toFixed(3),r.neutral.toFixed(5),srcTag(r),r.id||'','"'+(r.note||'')+'"','"'+(r.theoIso||[]).map(e=>isoLab(e.k)+' '+e.mz.toFixed(5)+' '+e.pb.toFixed(2)+'%').join('; ')+'"','"'+(r.iso||[]).map(isoText).join('; ')+'"',r.iso?r.isoScore:'',r.isoOf?r.isoOf.mz.toFixed(5):''].join(','));});
- const blob=new Blob([lines.join('\n')],{type:'text/csv'});const a=document.createElement('a');
+  lines.push([r.mz.toFixed(5),csvq(r.name),csvq(r.formula),csvq(r.adduct),r.theo.toFixed(5),r.ppm.toFixed(3),r.score,r.neutral.toFixed(5),csvq(srcTag(r)),csvq(r.id||''),csvq(r.note||''),
+   csvq((r.plaus||[]).join('; ')||'ok'),csvq((r.adSupport||[]).map(x=>x.label+' '+x.mz.toFixed(4)).join('; ')),
+   csvq((r.theoIso||[]).map(e=>peakLab(e)+' '+e.mz.toFixed(5)+' '+e.pb.toFixed(2)+'%').join('; ')),csvq((r.iso||[]).map(isoText).join('; ')),r.iso?r.isoScore:'',r.isoOf?r.isoOf.mz.toFixed(5):''].join(','));});
+ const blob=new Blob(['﻿'+lines.join('\n')],{type:'text/csv'});const a=document.createElement('a');
  a.href=URL.createObjectURL(blob);a.download='msi_annotations.csv';a.click();}
 function loadExample(){
  const ex=['181.0707','205.0972','136.0618','211.0866','146.0459','191.0197','117.0193','505.9885','203.0526','756.5389'];
@@ -603,7 +674,11 @@ function syncUI(){const on=!!LS('msi_sync_token');document.getElementById('syncO
 function gh(path,opt={}){return fetch('https://api.github.com'+path,{...opt,headers:{'Authorization':'Bearer '+LS('msi_sync_token'),'Accept':'application/vnd.github+json',...(opt.body?{'Content-Type':'application/json'}:{})}})
  .then(async r=>{if(!r.ok){const t=await r.text();throw new Error(r.status===401?'token rejected (expired or wrong)':r.status===404?'gist not found or token lacks gist scope':'GitHub '+r.status+': '+t.slice(0,120));}return r.json();});}
 function localPayload(){return {app:'msi-annotator',updated:LS('msi_sync_updated')||new Date(0).toISOString(),metabolites:MINE,adducts:CUSTOM_AD};}
-function applyRemote(d){MINE=Array.isArray(d.metabolites)?d.metabolites:[];CUSTOM_AD=Array.isArray(d.adducts)?d.adducts:[];
+function cleanMine(L){return (Array.isArray(L)?L:[]).filter(c=>c&&typeof c.name==='string'&&typeof c.formula==='string').map(c=>{const m=formulaMass(c.formula);
+ return m?{name:c.name,formula:c.formula,mass:m,kegg:/^C\d{5}$/.test(c.kegg||'')?c.kegg:null,id:c.id!=null?String(c.id):null}:null;}).filter(Boolean);}
+// custom adducts are rebuilt from their label, so only valid adduct definitions come back
+function cleanAdducts(L){const out=[];(Array.isArray(L)?L:[]).forEach(a=>{try{const b=parseAdduct(String(a&&a.label||''));if(!out.some(x=>x.id===b.id))out.push(b);}catch(e){}});return out;}
+function applyRemote(d){MINE=cleanMine(d.metabolites);CUSTOM_AD=cleanAdducts(d.adducts);
  try{localStorage.setItem('msi_my_metabolites',JSON.stringify(MINE));localStorage.setItem('msi_custom_adducts',JSON.stringify(CUSTOM_AD));}catch(e){}
  LSset('msi_sync_updated',d.updated||new Date().toISOString());buildDbList();buildAdducts();renderMineList();}
 function syncChanged(){if(syncBusy)return;LSset('msi_sync_updated',new Date().toISOString());if(!LS('msi_sync_token'))return;
@@ -636,6 +711,7 @@ async function syncConnect(){const tok=document.getElementById('syncToken').valu
  catch(e){LSset('msi_sync_token',null);LSset('msi_sync_gist',null);syncUI();syncMsg('Could not connect: '+e.message,'var(--bad)');}}
 function syncDisconnect(){LSset('msi_sync_token',null);LSset('msi_sync_gist',null);syncUI();syncMsg('Disconnected. Your list stays in this browser; the gist is kept on GitHub.');}
 
+MINE=cleanMine(loadMine());CUSTOM_AD=cleanAdducts(loadCustomAdducts());loadRes();
 buildDbList();buildAdducts();renderMineList();syncUI();syncPull();
 </script>
 </body>
